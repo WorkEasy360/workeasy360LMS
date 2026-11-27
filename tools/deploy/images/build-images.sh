@@ -11,7 +11,8 @@
 #    backend has none.
 # 2. Assemble the web root: index.html and src/ from that commit, with LF line endings in text files. Add
 #    <script>window.WE360_API_BASE = "/api";</script> before src/app.js. In production the app calls the API on its
-#    own origin, and the gateway routes /api/* to the api container.
+#    own origin, and the gateway routes /api/* to the api container. Every script and stylesheet URL is then
+#    versioned with ?v=<sha>, so cached files from an earlier release are never mixed in.
 # 3. Build both images for linux/amd64 from api.Dockerfile and web.Dockerfile, whose base images are pinned by
 #    digest. Provenance and SBOM attestations are turned off, so each result is a single-platform image like the
 #    live ones.
@@ -45,6 +46,22 @@ sed -i 's|^<script type="module" src="/src/app.js"></script>$|<script>window.WE3
   "$OUT/web/frontend/index.html"
 if [ "$(grep -c '^<script>window.WE360_API_BASE = "/api";</script>$' "$OUT/web/frontend/index.html")" != 1 ]; then
   echo "could not set the API base in index.html" >&2; exit 1
+fi
+# Every script and stylesheet URL carries the release (?v=<sha>). Browsers and Cloudflare then treat each release's
+# files as new files, and never mix them with files cached for an earlier release. index.html loads app.js and the
+# stylesheets with ?v=, and an import map gives every module the same ?v=, including modules imported by relative path.
+V=${SHA:0:12}
+MAP=$(cd "$OUT/web/frontend" && find src -name '*.js' | LC_ALL=C sort \
+  | awk -v v="$V" 'BEGIN { printf "{\"imports\":{" } { printf "%s\"/%s\":\"/%s?v=%s\"", (NR > 1 ? "," : ""), $0, $0, v } END { printf "}}" }')
+sed -i 's#^<script type="module" src="/src/app.js"></script>$#<script type="importmap">'"$MAP"'</script>\n<script type="module" src="/src/app.js?v='"$V"'"></script>#' \
+  "$OUT/web/frontend/index.html"
+sed -i -E 's#(href="/src/styles/[^"?]+\.css)"#\1?v='"$V"'"#g' "$OUT/web/frontend/index.html"
+JS_FILES=$(cd "$OUT/web/frontend" && find src -name '*.js' | wc -l)
+if [ "$(grep -c '^<script type="importmap">' "$OUT/web/frontend/index.html")" != 1 ] \
+  || [ "$(grep -c "src=\"/src/app.js?v=$V\"" "$OUT/web/frontend/index.html")" != 1 ] \
+  || [ "$(grep -o '?v=' <<<"$MAP" | wc -l)" != "$JS_FILES" ] \
+  || grep -qE 'href="/src/styles/[^"?]+\.css"' "$OUT/web/frontend/index.html"; then
+  echo "could not version the script and stylesheet URLs in index.html" >&2; exit 1
 fi
 
 for img in $IMAGES; do

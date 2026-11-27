@@ -293,8 +293,9 @@ platform gateway: `api` (this backend) and `web` (the static app on nginx).
 
 Roll back with `WE360-Rollback-lms`. It restores the previous images and config only, not database migrations.
 
-The web image sends `Cache-Control: no-cache`, so browsers and Cloudflare check every file again and pick up a release
-at once. The web app keeps demo data apart from real data:
+The web image sends `Cache-Control: no-cache`, so browsers and Cloudflare check every file again. The build also
+versions every script and stylesheet URL with `?v=<sha>`: `index.html` carries an import map for the modules. A new
+release is therefore never mixed with cached files from an earlier one. The web app keeps demo data apart from real data:
 - the demo seed is used only in demo mode;
 - a different person signing in, or signing out, clears what this browser cached for real accounts.
 
