@@ -49,6 +49,27 @@ public class CommunityController {
     @PostMapping("/posts/{id}/pin")
     public PostDto pin(@org.springframework.security.core.annotation.AuthenticationPrincipal com.workeasy360.backend.security.CurrentUser user, @PathVariable String id) { service.togglePin(user, id); return refetch(user, id); }
 
+    @PostMapping("/posts/{id}/answered")
+    public PostDto answered(@AuthenticationPrincipal CurrentUser user, @PathVariable String id) { service.toggleAnswered(user, id); return refetch(user, id); }
+
+    @PostMapping("/posts/{id}/close")
+    public PostDto close(@AuthenticationPrincipal CurrentUser user, @PathVariable String id) { service.toggleClosed(user, id); return refetch(user, id); }
+
+    @PostMapping("/posts/{id}/report")
+    public void report(@AuthenticationPrincipal CurrentUser user, @PathVariable String id, @RequestBody(required = false) ReportRequest req) { service.report(user, id, req == null ? null : req.reason()); }
+
+    @GetMapping("/reports")
+    public List<CommunityService.ReportSummary> reports(@AuthenticationPrincipal CurrentUser user) { return service.openReports(user); }
+
+    @PostMapping("/posts/{id}/reports/dismiss")
+    public void dismissReports(@AuthenticationPrincipal CurrentUser user, @PathVariable String id) { service.dismissReports(user, id); }
+
+    @PostMapping("/groups")
+    public GroupDto createGroup(@AuthenticationPrincipal CurrentUser user, @RequestBody CreateGroupRequest req) {
+        var g = service.createGroup(user, req.name(), req.description());
+        return CommunityDtos.toGroup(g, service.membersOf(g.getId()));
+    }
+
     private PostDto refetch(CurrentUser user, String postId) {
         return CommunityDtos.toPost(service.getPost(user.getOrgId(), postId), service.commentsOf(postId), service.reactionsOf(postId));
     }

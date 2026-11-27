@@ -8,6 +8,7 @@ import com.workeasy360.backend.domain.User;
 import com.workeasy360.backend.dto.CertificateDtos.CertificateDto;
 import com.workeasy360.backend.repo.Repos.CertificateRepo;
 import com.workeasy360.backend.repo.Repos.CourseRepo;
+import com.workeasy360.backend.repo.Repos.EnrollmentRepo;
 import com.workeasy360.backend.repo.Repos.UserRepo;
 import com.workeasy360.backend.repo.SettingsRepo;
 import com.workeasy360.backend.web.ApiException;
@@ -37,7 +38,10 @@ public class CertificateService {
     private final UserRepo users;
     private final SettingsRepo settings;
 
-    public CertificateService(CertificateRepo certificates, CourseRepo courses, UserRepo users, SettingsRepo settings) {
+    private final AuditService audit;
+    private final EnrollmentRepo enrollments;
+    public CertificateService(CertificateRepo certificates, CourseRepo courses, UserRepo users, SettingsRepo settings, AuditService audit, EnrollmentRepo enrollments) {
+        this.audit = audit; this.enrollments = enrollments;
         this.certificates = certificates; this.courses = courses; this.users = users; this.settings = settings;
     }
 
@@ -71,9 +75,12 @@ public class CertificateService {
         return list.stream().map(c -> {
             Course course = courseById.get(c.getCourseId());
             Settings org = course == null ? null : settingsByOrg.get(course.getOrgId());
-            String issuer = org == null ? null : org.getOrgName();
+            String issuer = c.getIssuerName() != null ? c.getIssuerName() : org == null ? null : org.getOrgName();
             String issuerLogo = org == null ? null : org.getOrgLogo();
-            return CertificateDto.of(c, status(c).name(), names.get(c.getUserId()), course == null ? null : course.getTitle(),
+            // The title at issue wins; older certificates without a snapshot fall back to the live title (never "Untitled").
+            String live = course == null || course.getTitle() == null || course.getTitle().isBlank() ? null : course.getTitle();
+            String title = c.getCourseTitle() != null && !c.getCourseTitle().isBlank() ? c.getCourseTitle() : live;
+            return CertificateDto.of(c, status(c).name(), names.get(c.getUserId()), title,
                     course == null ? null : names.get(course.getInstructorId()), issuer, issuerLogo);
         }).toList();
     }
@@ -98,7 +105,11 @@ public class CertificateService {
                 .certificateNumber(code).userId(userId).courseId(courseId).issuedAt(now)
                 .expiresAt(course.getCertExpiryMonths() != null && course.getCertExpiryMonths() > 0
                         ? now.plus((long) (course.getCertExpiryMonths() * 30.4), ChronoUnit.DAYS) : null)
-                .status(CertificateStatus.VALID).revoked(false).build();
+                .status(CertificateStatus.VALID).revoked(false)
+                .courseTitle(course.getTitle() == null || course.getTitle().isBlank() ? null : course.getTitle())
+                .issuerName(settings.findByOrgId(course.getOrgId()).map(Settings::getOrgName).orElse(null))
+                .enrollmentId(enrollments.findByUserIdAndCourseId(userId, courseId).map(com.workeasy360.backend.domain.Enrollment::getId).orElse(null))
+                .build();
         return certificates.save(cert);
     }
 
@@ -111,10 +122,16 @@ public class CertificateService {
 
     public Optional<Certificate> verify(String number) { return certificates.findByCertificateNumberIgnoreCase(number.trim()); }
 
-    public void revoke(com.workeasy360.backend.security.CurrentUser user, String id) {
+    /** Controlled revocation (spec 8.1): an admin decision with a recorded reason. The record is kept, never deleted. */
+    public void revoke(com.workeasy360.backend.security.CurrentUser user, String id, String reason) {
         Certificate c = inOrg(user, id);
+        String r = reason == null ? "" : reason.trim();
+        if (r.isEmpty()) throw ApiException.badRequest("Give a reason for revoking this certificate.");
+        if (r.length() > 500) throw ApiException.badRequest("Keep the reason under 500 characters.");
+        if (Boolean.TRUE.equals(c.getRevoked())) return;
         c.setRevoked(true);
         certificates.save(c);
+        audit.record(user.getId(), user.getOrgId(), "certificate.revoke", c.getCertificateNumber() + ": " + r);
     }
 
     public Certificate renew(com.workeasy360.backend.security.CurrentUser user, String id) {

@@ -39,8 +39,10 @@ public class CourseService {
     private final EnrollmentRepo enrollmentRepo;
 
     private final AccessService access;
-    public CourseService(CourseRepo courses, ModuleRepo modules, LessonRepo lessons, SettingsRepo settingsRepo, PermissionService perm, SkillService skillService, EnrollmentRepo enrollmentRepo, AccessService access, EntitlementService entitlements, com.workeasy360.backend.repo.Repos.UserRepo users) {
-        this.users = users;
+    private final NotificationService notifications;
+    private final AuditService audit;
+    public CourseService(CourseRepo courses, ModuleRepo modules, LessonRepo lessons, SettingsRepo settingsRepo, PermissionService perm, SkillService skillService, EnrollmentRepo enrollmentRepo, AccessService access, EntitlementService entitlements, com.workeasy360.backend.repo.Repos.UserRepo users, NotificationService notifications, AuditService audit) {
+        this.users = users; this.notifications = notifications; this.audit = audit;
         this.courses = courses; this.modules = modules; this.lessons = lessons; this.settingsRepo = settingsRepo; this.perm = perm; this.skillService = skillService; this.enrollmentRepo = enrollmentRepo; this.access = access; this.entitlements = entitlements;
     }
 
@@ -151,7 +153,8 @@ public class CourseService {
         Course c = Course.builder()
                 .id(id).title(title == null ? "" : title).description("").category("Sales").level("Beginner")
                 .status(CourseStatus.DRAFT).visibility(CourseVisibility.CATALOG).instructorId(user.getId())
-                .sequential(true).certExpiryMonths(0).orgId(user.getOrgId())
+                // New courses inherit the academy's certificate validity default (spec 4.3); the builder shows it as inherited.
+                .sequential(true).certExpiryMonths(settingsRepo.findByOrgId(user.getOrgId()).map(Settings::getCertExpiryDefault).orElse(0)).orgId(user.getOrgId())
                 .coverHue(HUES[random.nextInt(HUES.length)]).coverIcon(ICONS[random.nextInt(ICONS.length)])
                 .skillsJson("[]").build();
         return courses.save(c);
@@ -206,16 +209,44 @@ public class CourseService {
         boolean instructorsCanPublish = settingsRepo.findByOrgId(c.getOrgId()).map(Settings::getInstructorPublish).orElse(true);
         if (!perm.canPublish(user, c, instructorsCanPublish)) {
             if (perm.canSubmitForReview(user, c)) {
+                boolean already = c.getStatus() == CourseStatus.IN_REVIEW;
                 c.setStatus(CourseStatus.IN_REVIEW);
                 courses.save(c);
+                if (!already) {
+                    // Review is enabled: every academy admin learns a course is waiting (spec 4.4), once per submission.
+                    String who = users.findById(user.getId()).map(com.workeasy360.backend.domain.User::getName).orElse("An instructor");
+                    for (var admin : users.findByOrgIdAndRole(c.getOrgId(), Role.ADMIN))
+                        notifications.notify(admin.getId(), "review", "“" + c.getTitle() + "” is waiting for review", who + " submitted it for publication.", "/courses?status=in_review", java.time.Duration.ofMinutes(10));
+                    audit.record(user.getId(), c.getOrgId(), "course.submit", c.getId() + " " + c.getTitle());
+                }
                 return new PublishResult(true, "IN_REVIEW", List.of(), false);
             }
             return new PublishResult(false, c.getStatus().name(), List.of(), true);
         }
+        boolean wasInReview = c.getStatus() == CourseStatus.IN_REVIEW;
         c.setStatus(CourseStatus.PUBLISHED);
         c.setPublishedAt(Instant.now());
         courses.save(c);
+        audit.record(user.getId(), c.getOrgId(), wasInReview ? "course.approve" : "course.publish", c.getId() + " " + c.getTitle());
+        if (wasInReview && !c.getInstructorId().equals(user.getId()))
+            notifications.notify(c.getInstructorId(), "review", "“" + c.getTitle() + "” was approved and published", "Learners can now find and enrol in it.", "/builder/" + c.getId(), java.time.Duration.ofMinutes(10));
         return new PublishResult(true, "PUBLISHED", List.of(), false);
+    }
+
+    /** Admin review: send a submitted course back to its instructor as a draft, with feedback (spec 4.4). */
+    public Course returnToInstructor(CurrentUser user, String id, String feedback) {
+        Course c = get(id);
+        if (!perm.sameOrg(user, c)) throw ApiException.notFound("Course");
+        if (!perm.canReview(user)) throw ApiException.forbidden("Only academy admins review courses");
+        if (c.getStatus() != CourseStatus.IN_REVIEW) throw ApiException.conflict("This course isn't waiting for review");
+        String text = feedback == null ? "" : feedback.trim();
+        if (text.isEmpty()) throw ApiException.badRequest("Add feedback for the instructor.");
+        if (text.length() > 2000) throw ApiException.badRequest("Keep the feedback under 2,000 characters.");
+        c.setStatus(CourseStatus.DRAFT);
+        courses.save(c);
+        notifications.notify(c.getInstructorId(), "review", "“" + c.getTitle() + "” was returned with feedback", text, "/builder/" + c.getId(), java.time.Duration.ZERO);
+        audit.record(user.getId(), c.getOrgId(), "course.return", c.getId() + " " + c.getTitle());
+        return c;
     }
 
     public Course unpublish(CurrentUser user, String id) {

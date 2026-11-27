@@ -108,6 +108,11 @@ public class Repos {
         List<GroupMember> findByGroupId(String groupId);
     }
 
+    public interface PostReportRepo extends JpaRepository<PostReport, String> {
+        List<PostReport> findByOrgIdAndResolvedAtIsNull(String orgId);
+        List<PostReport> findByPostIdAndResolvedAtIsNull(String postId);
+        boolean existsByPostIdAndReporterIdAndResolvedAtIsNull(String postId, String reporterId);
+    }
     public interface PostRepo extends JpaRepository<Post, String> {
         List<Post> findByGroupId(String groupId);
         List<Post> findByCourseId(String courseId);
