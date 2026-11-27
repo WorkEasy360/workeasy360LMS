@@ -257,9 +257,9 @@ as metadata only. For a multi-node deployment, mount `FILE_STORAGE_PATH` on shar
 
 ```
 cd backend
-mvn -DskipTests package                                   # → target/backend-0.1.0.jar
+mvn -DskipTests package                                   # → target/backend.jar
 APP_PROFILE=postgres JWT_SECRET=<long-random> CORS_ORIGINS=https://lms.example.com \
-DB_HOST=db DB_PASSWORD=<secret> FILE_STORAGE_PATH=/var/lib/we360/storage java -jar target/backend-0.1.0.jar
+DB_HOST=db DB_PASSWORD=<secret> FILE_STORAGE_PATH=/var/lib/we360/storage java -jar target/backend.jar
 
 docker build -t we360-backend backend/                    # or the multi-stage Dockerfile
 ```
@@ -279,6 +279,25 @@ docker build -t we360-backend backend/                    # or the multi-stage D
 - Real-time updates use Server-Sent Events at `/api/sync/stream`. The backend sends `X-Accel-Buffering: no`, so
   Nginx passes the stream through unbuffered without config changes. Keep any proxy idle timeout above 30 seconds
   (the stream sends a heartbeat every 25).
+
+**Shared production host (current).** LMS runs on the WorkEasy360 shared host as two containers behind the
+platform gateway: `api` (this backend) and `web` (the static app on nginx).
+
+1. **Build.** `bash tools/deploy/images/build-images.sh [<sha>]` builds both images from a clean checkout of the
+   commit, using the recipe and pinned base images of the live release (`tools/deploy/images/*.Dockerfile`). The web
+   build sets `window.WE360_API_BASE = "/api"`.
+2. **Push.** Push both images to ECR `workeasy360/lms/api` and `workeasy360/lms/web`, tagged with the 12-character
+   SHA. Tags are immutable.
+3. **Deploy.** Deploy by digest with the SSM document `WE360-Deploy-lms`, giving `releaseSha` and
+   `images=api=…/lms/api@sha256:…,web=…/lms/web@sha256:…`.
+
+Roll back with `WE360-Rollback-lms`. It restores the previous images and config only, not database migrations.
+
+Health checks: `/healthz` checks the web container; `/api/public/plans` checks the API and the database. Don't use
+`/actuator/health`: Actuator isn't included, and that path returns the web app's index.html.
+
+The SSH scripts below (`remote.sh`, `deploy-from-pc.sh`) are for the earlier single-server setup, which used systemd,
+Nginx and a local PostgreSQL.
 
 `tools/deploy/remote.sh` is the scripted path for the EC2 host: `inspect` (read-only), `backup` (pg_dump plus a
 verified test-restore), `deploy <sha>`, `verify` (health, routing, data preserved, live SSE through Nginx, payment

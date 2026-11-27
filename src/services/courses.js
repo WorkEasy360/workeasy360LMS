@@ -32,7 +32,7 @@ export const lessonsOf = (course) => course.modules.flatMap((m) => m.lessons);
 export const findLesson = (course, lessonId) => lessonsOf(course).find((l) => l.id === lessonId) || null;
 export const moduleOfLesson = (course, lessonId) => course.modules.find((m) => m.lessons.some((l) => l.id === lessonId)) || null;
 export const courseMinutes = (course) => lessonsOf(course).reduce((n, l) => n + (l.duration || 0), 0);
-export const courseTitle = (c) => (c.title || "").trim() || "Untitled course";
+export const courseTitle = (c) => (c?.title || "").trim() || "Untitled course";
 
 export function coverStyle(cover = {}) {
   const h = cover.hue ?? 250;
