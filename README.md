@@ -293,6 +293,11 @@ platform gateway: `api` (this backend) and `web` (the static app on nginx).
 
 Roll back with `WE360-Rollback-lms`. It restores the previous images and config only, not database migrations.
 
+The web image sends `Cache-Control: no-cache`, so browsers and Cloudflare check every file again and pick up a release
+at once. The web app keeps demo data apart from real data:
+- the demo seed is used only in demo mode;
+- a different person signing in, or signing out, clears what this browser cached for real accounts.
+
 Health checks: `/healthz` checks the web container; `/api/public/plans` checks the API and the database. Don't use
 `/actuator/health`: Actuator isn't included, and that path returns the web app's index.html.
 

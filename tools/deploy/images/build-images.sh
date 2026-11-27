@@ -3,7 +3,8 @@
 #
 #   bash tools/deploy/images/build-images.sh [<commit>]
 #
-# The commit defaults to HEAD. The result is two local images, lms-api-local and lms-web-local.
+# The commit defaults to HEAD. The result is two local images, lms-api-local and lms-web-local. To build just one
+# image, set ONLY=api or ONLY=web (for example when only the web app changed).
 #
 # Steps:
 # 1. Make a clean checkout of the commit (git worktree) and build backend.jar with Maven. Tests are skipped; the
@@ -26,11 +27,14 @@ OUT=$(mktemp -d); WT="$OUT/checkout"
 git -C "$ROOT" worktree add -q --detach "$WT" "$SHA"
 trap 'git -C "$ROOT" worktree remove --force "$WT" >/dev/null 2>&1 || true; rm -rf "$OUT"' EXIT
 
-echo "== backend.jar from ${SHA:0:12}"
-if [ -f "$ROOT/tools/env.sh" ]; then . "$ROOT/tools/env.sh"; fi   # portable JDK/Maven on this PC, when present
-( cd "$WT/backend" && mvn -q -B -DskipTests package )
-mkdir -p "$OUT/api"
-cp "$WT/backend/target/backend.jar" "$OUT/api/backend.jar"
+IMAGES=${ONLY:-api web}
+if [[ " $IMAGES " == *" api "* ]]; then
+  echo "== backend.jar from ${SHA:0:12}"
+  if [ -f "$ROOT/tools/env.sh" ]; then . "$ROOT/tools/env.sh"; fi   # portable JDK/Maven on this PC, when present
+  ( cd "$WT/backend" && mvn -q -B -DskipTests package )
+  mkdir -p "$OUT/api"
+  cp "$WT/backend/target/backend.jar" "$OUT/api/backend.jar"
+fi
 
 echo "== web root from ${SHA:0:12}"
 mkdir -p "$OUT/web/frontend"
@@ -43,11 +47,11 @@ if [ "$(grep -c '^<script>window.WE360_API_BASE = "/api";</script>$' "$OUT/web/f
   echo "could not set the API base in index.html" >&2; exit 1
 fi
 
-for img in api web; do
+for img in $IMAGES; do
   echo "== lms-$img-local"
   docker build --platform linux/amd64 --provenance=false --sbom=false -q \
     --label "org.opencontainers.image.revision=$SHA" \
     --label "org.opencontainers.image.source=https://github.com/WorkEasy360/workeasy360LMS" \
     -f "$HERE/$img.Dockerfile" -t "lms-$img-local" "$OUT/$img"
 done
-echo "built lms-api-local and lms-web-local from $SHA"
+echo "built $(for i in $IMAGES; do printf 'lms-%s-local ' "$i"; done)from $SHA"
