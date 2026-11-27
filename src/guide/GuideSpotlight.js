@@ -2,6 +2,7 @@
 // Targets are located via  data-guide-target="course.add-module"  so guides work across screens and re-renders.
 import { h } from "../lib/dom.js";
 import { guideEngine } from "./GuideEngine.js";
+import { getZoom } from "../lib/zoom.js";
 
 export function findGuideTarget(names) {
   for (const name of [].concat(names || [])) {
@@ -33,7 +34,9 @@ export function initSpotlight() {
       const hostRect = host.getBoundingClientRect();
       const r = el.getBoundingClientRect();
       const pad = 6;
-      const box = { top: r.top - hostRect.top - pad, left: r.left - hostRect.left - pad, w: r.width + pad * 2, h: r.height + pad * 2 };
+      // Rects are in screen pixels; the hole is positioned inside the (possibly zoomed) app frame, in design pixels.
+      const z = getZoom();
+      const box = { top: (r.top - hostRect.top) / z - pad, left: (r.left - hostRect.left) / z - pad, w: r.width / z + pad * 2, h: r.height / z + pad * 2 };
       const inView = r.top >= hostRect.top + 60 && r.bottom <= hostRect.bottom - 8 && r.left >= hostRect.left && r.right <= hostRect.right;
       if (el !== lastEl) {
         scrollTries = 0;

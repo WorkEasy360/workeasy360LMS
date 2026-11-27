@@ -331,7 +331,7 @@ export function renewCertificate(id) {
   cert.issuedAt = Date.now();
   cert.expiresAt = Date.now() + course.certExpiryMonths * 30.4 * DAY;
   save("certificates");
-  bg("certificate renewal", api.renewCertificate(id));
+  bg("certificate renewal", api.renewCertificate(cert.dbId || id)); // the server addresses certificates by record id
 }
 
 // ---------- achievements ----------

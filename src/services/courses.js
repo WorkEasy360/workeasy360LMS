@@ -39,12 +39,17 @@ export function coverStyle(cover = {}) {
   return `background: linear-gradient(135deg, hsl(${h} 72% 46%), hsl(${(h + 38) % 360} 70% 58%))`;
 }
 
+// The academy-wide certificate validity default (Settings → Learning & Certificates). 0 = no expiry.
+const academyCertDefault = () => { const s = load("settings")[0]; return Number.isFinite(+s?.certExpiryDefault) ? +s.certExpiryDefault : 0; };
+export const certValidityLabel = (months) => (+months ? `${months} months` : "No expiry");
+export { academyCertDefault };
+
 export function createCourse({ title = "", instructorId } = {}) {
   const hue = [250, 205, 18, 330, 160, 285, 38, 178][Math.floor(Math.random() * 8)];
   const course = {
     id: uid("c"), title, description: "", category: "Sales", level: "Beginner", status: "draft", instructorId,
     cover: { hue, icon: COVER_ICONS[Math.floor(Math.random() * COVER_ICONS.length)] }, skills: [], modules: [],
-    createdAt: Date.now(), updatedAt: Date.now(), sequential: true, certExpiryMonths: 0,
+    createdAt: Date.now(), updatedAt: Date.now(), sequential: true, certExpiryMonths: academyCertDefault(),
   };
   load("courses").unshift(course);
   save(course.id);

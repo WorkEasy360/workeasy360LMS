@@ -1,204 +1,359 @@
-import { h, timeAgo, fmtDate, pluralize } from "../lib/dom.js";
+// Home (development note §3): Academy Admin overview, Instructor work queue, Learner "resume and what's due".
+// Every count opens the records behind it; figures use the shared definitions in services/metrics.js.
+import { h, timeAgo, pluralize } from "../lib/dom.js";
 import { icon as ico } from "../lib/icons.js";
 import { Button } from "../components/Button.js";
-import { Card, SectionTitle, StatCard, PageHeader, ListRow } from "../components/Card.js";
-import { Badge, Avatar, StatusBadge } from "../components/Badge.js";
-import { Progress, ProgressRing, MeterRow } from "../components/Progress.js";
-import { CourseCard, Cover } from "../components/Domain.js";
-import { EmptyState } from "../components/States.js";
-import { GuideButton } from "../components/GuideButton.js";
-import { BarChart, StackedBar } from "../components/Charts.js";
-import { continueLearning, dueSoon, recommended, userSkills, achievements, certificatesFor } from "../services/learning.js";
-import { listCourses, courseTitle, lessonsOf } from "../services/courses.js";
-import { listPosts, hasExpertAnswer } from "../services/community.js";
-import { userById } from "../services/people.js";
-import { learnerStats, orgStats, attentionItems, pendingReviews, topCourses, activitySeries, courseStats, byDepartment } from "../services/analytics.js";
-import { guideEngine } from "../guide/GuideEngine.js";
-import { NextStep, RecommendationList, PlanCard } from "../components/Recommendations.js";
-import { loadRecommendations, loadPlans } from "../services/coach.js";
-import { isBackendOnline } from "../lib/store.js";
+import { Avatar } from "../components/Badge.js";
+import { Progress } from "../components/Progress.js";
+import { Cover } from "../components/Domain.js";
+import { Dropdown } from "../components/Menu.js";
+import { PercentArea, Donut } from "../components/HomeCharts.js";
+import { continueLearning, dueSoon, enrollmentsFor, courseProgress, certificatesFor, nextLesson, isLessonDone } from "../services/learning.js";
+import { listCourses, courseTitle, lessonsOf, getCourse } from "../services/courses.js";
+import { listPosts, isUnanswered } from "../services/community.js";
+import { userById, initials, avatarBg } from "../services/people.js";
+import { academySummary, completionTrend, courseAverage, pendingSubmissions, overdueEnrolments, PERIODS } from "../services/metrics.js";
+import { openAgent } from "../components/Agent.js";
+import { bus } from "../lib/events.js";
+import { load } from "../lib/store.js";
 
-const greeting = () => { const hr = new Date().getHours(); return hr < 12 ? "Good morning" : hr < 18 ? "Good afternoon" : "Good evening"; };
+const greeting = () => { const hr = new Date().getHours(); return hr < 12 ? "Good Morning" : hr < 17 ? "Good Afternoon" : "Good Evening"; };
+const first = (u) => (u?.name || "").split(" ")[0];
+const fmt = (n) => Number(n).toLocaleString("en-IN");
 
 export function DashboardPage(ctx) {
-  const view = { learner: LearnerDashboard, instructor: InstructorDashboard, admin: AdminDashboard }[ctx.user.role];
-  return { title: "Home", crumbs: [{ label: "Home" }], el: view(ctx.user) };
+  const view = { learner: LearnerHome, instructor: InstructorHome, admin: AdminHome }[ctx.user.role];
+  const page = view(ctx.user);
+  return { title: "Home", crumbs: [{ label: "Home" }], el: page.el, destroy: page.destroy, wide: true };
 }
 
-// ---------------------------------------------------------------- Learner
-function LearnerDashboard(user) {
-  const cont = continueLearning(user.id);
-  const top = cont[0];
-  const stats = learnerStats(user.id);
-  const skills = userSkills(user.id).sort((a, b) => b.gap - a.gap).slice(0, 3);
-  const due = dueSoon(user.id);
-  const recs = recommended(user.id, 3);
-  const posts = listPosts().slice(0, 3);
-  const badges = achievements(user.id);
-  const earned = badges.filter((b) => b.earned);
-  const guideDone = guideEngine.progressFor("first-lesson")?.status === "completed";
+// ---------------------------------------------------------------- shared pieces
+export const unansweredQuestions = (courseIds = null) =>
+  listPosts({ kind: "question" }).filter((p) => isUnanswered(p) && (!courseIds || !p.courseId || courseIds.has(p.courseId)));
 
-  const hero = h("section", { class: "hero", "aria-label": "Continue learning" }, [
-    h("div", { class: "eyebrow", style: "color:rgba(255,255,255,.75)" }, `${greeting()}, ${user.name.split(" ")[0]}`),
-    h("h1", { id: "page-title", tabindex: "-1", style: "margin:6px 0 4px;font-size:28px" }, top ? "Pick up where you left off" : "Ready to start something new?"),
-    top
-      ? h("div", { class: "row wrap", style: "margin-top:20px;gap:20px" }, [
-        h("div", { style: "flex:0 0 auto" }, ProgressRing(top.progress.pct, { size: 84, stroke: 8, color: "#fff" })),
-        h("div", { class: "grow", style: "min-width:220px" }, [
-          h("div", { style: "font-size:20px;font-weight:700" }, courseTitle(top.course)),
-          h("div", { style: "opacity:.85" }, top.next ? `Up next: ${top.next.title} · ${top.next.duration} min` : "All lessons done"),
-        ]),
-        Button({ label: top.progress.done ? "Continue" : "Start learning", icon: "play", variant: "primary", size: "lg", href: `/learn/${top.course.id}${top.next ? "/" + top.next.id : ""}`, attrs: { "data-guide-target": "dashboard.continue" } }),
-      ])
-      : h("div", { style: "margin-top:16px" }, Button({ label: "Explore courses", icon: "compass", variant: "primary", size: "lg", href: "/explore" })),
+function Delta(value, suffix = "", unit = "%") {
+  if (value == null) return null;
+  const up = value >= 0;
+  return h("div", { class: ["kpi-delta", up ? "is-up" : "is-down"] }, [ico(up ? "arrow-up" : "arrow-down", 16), `${up ? "+" : ""}${value}${unit}`, suffix && h("span", { class: "kpi-delta-sub" }, suffix)]);
+}
+
+function Kpi({ icon, tone, value, label, delta, href, note }) {
+  return h("a", { class: "kpi card", href: "#" + href, "data-kpi": label }, [
+    h("span", { class: ["kpi-icon", `tone-${tone}`] }, ico(icon, 34)),
+    h("div", { class: "kpi-body" }, [
+      h("div", { class: "kpi-value" }, String(value)),
+      h("div", { class: "kpi-label" }, label),
+      delta || (note && h("div", { class: "kpi-note" }, note)),
+    ]),
+  ]);
+}
+
+function Panel({ title, icon, iconTone = "green", action, cls = "", children }) {
+  return h("section", { class: ["panel card", cls] }, [
+    h("header", { class: "panel-head" }, [h("span", { class: ["panel-icon", `tone-${iconTone}`] }, ico(icon, 26)), h("h2", {}, title), h("span", { class: "grow" }), action]),
+    h("div", { class: "panel-body" }, children),
+  ]);
+}
+
+const ViewAll = (href, label = "View All") => h("a", { class: "view-all", href: "#" + href }, [label, ico("arrow-right", 18)]);
+
+function StatusPill(status) {
+  const map = { published: ["Published", "green"], draft: ["Draft", "blue"], in_review: ["In Review", "orange"], archived: ["Archived", "purple"] };
+  const [label, tone] = map[status] || [status, "blue"];
+  return h("span", { class: ["status-pill", `tone-${tone}`] }, label);
+}
+
+function CourseRow(c) {
+  const a = courseAverage(c);
+  return h("a", { class: "course-row", href: `#/builder/${c.id}` }, [
+    h("div", { class: "course-row-thumb" }, Cover(c, 62)),
+    h("div", { class: "course-row-main" }, [
+      h("div", { class: "course-row-title truncate" }, courseTitle(c)),
+      h("div", { class: "course-row-meta" }, [h("span", {}, [ico("file-text", 16), pluralize(lessonsOf(c).length, "Lesson")]), h("span", {}, [ico("users", 16), pluralize(a.learners, "Learner")])]),
+    ]),
+    StatusPill(c.status),
+    h("div", { class: "course-row-progress" }, a.avg == null
+      ? h("span", { class: "xs muted" }, "No learners yet")
+      : [h("strong", {}, `${a.avg}%`), Progress(a.avg, { size: "sm", label: `${courseTitle(c)} average progress` })]),
+  ]);
+}
+
+function AttentionRow({ icon, tone, count, label, href }) {
+  return h("a", { class: "attn-row", href: "#" + href, "data-attention": label }, [
+    h("span", { class: ["attn-icon", `tone-${tone}`] }, ico(icon, 24)),
+    h("span", { class: "attn-text" }, [h("strong", {}, String(count)), " ", label]),
+    ico("chevron-right", 20),
+  ]);
+}
+
+function DiscussionRow(p) {
+  const author = userById(p.authorId);
+  return h("a", { class: "disc-row", href: `#/community?post=${p.id}` }, [
+    h("span", { class: "disc-avatar", style: avatarBg(author), "aria-hidden": "true" }, initials(author?.name || "?")),
+    h("span", { class: "disc-main" }, [h("span", { class: "disc-title" }, p.title), h("span", { class: "disc-sub" }, `${author?.name || "Former member"} • ${timeAgo(p.at)}`)]),
+    h("span", { class: "disc-count", "aria-label": pluralize(p.comments.length, "reply", "replies") }, [ico("message", 18), String(p.comments.length)]),
+  ]);
+}
+
+function QuickAction({ icon, tone, label, href, onClick, attrs = {} }) {
+  const inner = [ico(icon, 24), h("span", {}, label)];
+  return href ? h("a", { class: ["quick-btn", `tone-${tone}`], href: "#" + href, ...attrs }, inner) : h("button", { class: ["quick-btn", `tone-${tone}`], type: "button", onclick: onClick, ...attrs }, inner);
+}
+
+// ---------------------------------------------------------------- Academy Admin
+function AdminHome(user) {
+  let period = "month";
+  const body = h("div", { class: "home-grid" });
+  const rangeBox = h("div", { class: "range-box" });
+  const periodSel = h("label", { class: "period-pill" }, [
+    ico("calendar-days", 22),
+    h("select", { "aria-label": "Period", "data-home-period": "", onchange: (e) => { period = e.target.value; draw(); } }, PERIODS.map((p) => h("option", { value: p.id, selected: p.id === period }, p.label))),
+    ico("chevron-down", 18),
   ]);
 
-  const statsRow = h("div", { class: "grid grid-4" }, [
-    StatCard({ label: "Learning streak", value: `${user.streak}d`, icon: "flame", tone: "warning", foot: user.streak >= 3 ? "You're on a roll" : "Learn today to build a streak" }),
-    StatCard({ label: "Lessons completed", value: stats.lessons, icon: "check-circle", tone: "success", foot: `${stats.minutes} minutes learned` }),
-    StatCard({ label: "Avg. quiz score", value: stats.scoreCount ? `${stats.avgScore}%` : "—", icon: "clipboard", foot: stats.scoreCount ? pluralize(stats.scoreCount, "quiz") + " taken" : "No quizzes yet" }),
-    StatCard({ label: "Certificates", value: courseCerts(user), icon: "award", tone: "teal", foot: "Earned so far" }),
-  ]);
+  function draw() {
+    const s = academySummary(period);
+    rangeBox.textContent = s.range.label;
+    const trend = completionTrend(period);
+    const inReview = listCourses({ status: "in_review" }).length;
+    const recent = listCourses().slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 4);
+    const posts = listPosts().slice().sort((a, b) => b.at - a.at).slice(0, 3);
+    const cmp = period === "month" ? "vs last month" : "vs previous period";
+    const statusColors = { published: "#16A34A", draft: "#2563EB", in_review: "#F59E0B", archived: "#8B5CF6" };
+    const statusLabels = { published: "Published", draft: "Draft", in_review: "In Review", archived: "Archived" };
+    const total = s.byStatus.reduce((n, x) => n + x.count, 0);
 
-  // Personalised next step + recommendations from the backend's deterministic engine (falls back to the local
-  // "continue learning" hero when the backend can't be reached, so Home stays useful and fast).
-  const nextHost = h("div", { class: "stack-lg", "data-home-recs": "loading" });
-  const recHost = h("section", { class: "stack" });
-  async function loadPersonalised() {
-    if (!isBackendOnline()) { nextHost.dataset.homeRecs = "offline"; return; }
-    try {
-      const [recs, plans] = await Promise.all([loadRecommendations(), loadPlans().catch(() => [])]);
-      nextHost.dataset.homeRecs = "backend";
-      const primary = recs[0];
-      const activePlan = plans.find((p) => p.status === "ACTIVE" || p.status === "DRAFT");
-      nextHost.replaceChildren(primary ? NextStep(primary) : null, activePlan ? PlanCard(activePlan, { onChange: loadPersonalised }) : null);
-      if (primary) hero.hidden = true;
-      recHost.replaceChildren(
-        SectionTitle("Recommended for you", Button({ label: "Ask the coach", variant: "ghost", size: "sm", icon: "sparkles", href: "/coach", attrs: { "data-guide-target": "home.coach" } }), "Explained from your own progress, skills and journeys"),
-        recs.length > 1 ? RecommendationList(recs.slice(1), { onChange: loadPersonalised }) : recs.length === 1 ? h("p", { class: "small muted" }, "That's your one focus right now — finish it and new recommendations will follow.") : Card(EmptyState({ icon: "compass", title: "Nothing to recommend yet", description: "Enrol in a course to get personalised next steps.", action: Button({ label: "Explore courses", variant: "primary", href: "/explore" }) })),
-      );
-    } catch (err) { nextHost.dataset.homeRecs = "error"; console.warn("[home] recommendations unavailable:", err.message); }
+    body.replaceChildren(
+      h("div", { class: "kpi-row kpi-5" }, [
+        Kpi({ icon: "cap", tone: "green", value: fmt(s.totalCourses), label: "Total Courses", delta: Delta(s.coursesDelta, cmp), href: "/courses" }),
+        Kpi({ icon: "users", tone: "blue", value: fmt(s.activeLearners), label: "Active Learners", note: "active in this period", href: "/people?role=learner" }),
+        Kpi({ icon: "book-open", tone: "purple", value: fmt(s.enrolments), label: "Enrolments", delta: Delta(s.enrolmentsDelta), note: "by enrolment date", href: "/reports" }),
+        Kpi({ icon: "trophy", tone: "orange", value: s.completion.rate == null ? "—" : `${s.completion.rate}%`, label: "Avg. Completion", delta: Delta(s.completionDelta, "", "%"), note: s.completion.rate == null ? "No enrolments in period" : `${s.completion.completed} of ${s.completion.cohort} enrolled in period`, href: "/reports" }),
+        Kpi({ icon: "check-badge", tone: "green", value: fmt(s.certificates), label: "Certificates Issued", delta: Delta(s.certificatesDelta), note: "by issue date", href: "/certificate-records" }),
+      ]),
+      h("div", { class: "home-row row-3a" }, [
+        Panel({ title: "Learning Progress", icon: "bar-chart", action: h("span", { class: "chip-green" }, s.completion.rate == null ? "Avg. Completion: —" : `Avg. Completion: ${s.completion.rate}%`), cls: "panel-chart",
+          children: [PercentArea(trend, { ariaLabel: "Completion rate of learners enrolled in this period" }), h("p", { class: "chart-basis" }, "Completion rate of learners who enrolled in this period, by completion date.")] }),
+        Panel({ title: "Courses by Status", icon: "check-badge", children: h("div", { class: "status-donut" }, [
+          Donut(s.byStatus.map((x) => ({ label: statusLabels[x.status], value: x.count, color: statusColors[x.status] })), { size: 168, stroke: 28, center: String(total), centerSub: "Courses" }),
+          h("ul", { class: "donut-legend" }, s.byStatus.map((x) => h("li", {}, [h("a", { href: `#/courses?status=${x.status}` }, [h("span", { class: "legend-dot", style: `background:${statusColors[x.status]}` }), statusLabels[x.status]]), h("strong", {}, `${x.count} (${total ? Math.round((x.count / total) * 100) : 0}%)`)]))),
+        ]) }),
+        Panel({ title: "Quick Actions", icon: "zap", children: h("div", { class: "qa-list" }, [
+          h("a", { class: "qa-item tone-green", href: "#/builder/new", "data-guide-target": "courses.new-dashboard" }, [ico("plus", 24), "Create Course"]),
+          h("a", { class: "qa-item tone-blue", href: "#/people?invite=learner" }, [ico("users", 24), "Invite Learners"]),
+          h("a", { class: "qa-item tone-purple", href: "#/people?invite=instructor" }, [ico("user-plus", 24), "Add Instructor"]),
+          h("a", { class: "qa-item tone-orange", href: "#/community?newGroup=1" }, [ico("chats", 24), "Create Community Group"]),
+        ]) }),
+      ]),
+      h("div", { class: "home-row row-3b" }, [
+        Panel({ title: "Recent Courses", icon: "cap", action: ViewAll("/courses"), children: recent.length ? h("div", { class: "course-rows" }, recent.map(CourseRow)) : EmptyAction("No courses yet", "Create your first course.", "Create Course", "/builder/new") }),
+        Panel({ title: "Pending for Attention", icon: "clipboard", action: ViewAll("/courses?status=in_review"), children: h("div", { class: "attn-list" }, [
+          AttentionRow({ icon: "file-text", tone: "blue", count: inReview, label: inReview === 1 ? "Course Awaiting Review" : "Courses Awaiting Review", href: "/courses?status=in_review" }),
+          AttentionRow({ icon: "pencil", tone: "orange", count: pendingSubmissions().length, label: "Assignment Submissions", href: "/submissions" }),
+          AttentionRow({ icon: "message", tone: "purple", count: unansweredQuestions().length, label: "Unanswered Questions", href: "/community?view=unanswered" }),
+          AttentionRow({ icon: "user-plus", tone: "green", count: overdueEnrolments().length, label: "Overdue Enrolments", href: "/reports" }),
+        ]) }),
+        Panel({ title: "Community – Recent Discussions", icon: "community", action: ViewAll("/community"), children: posts.length ? h("div", { class: "disc-list" }, posts.map(DiscussionRow)) : EmptyAction("No discussions yet", "Start the first conversation.", "Open Community", "/community") }),
+      ]),
+    );
   }
-  loadPersonalised();
-
-  const left = h("div", { class: "stack-lg" }, [
-    recHost,
-    due.length > 0 && h("section", {}, [
-      SectionTitle("Coming up", null),
-      Card(due.map((d) => {
-        const days = Math.ceil((d.enrollment.dueAt - Date.now()) / 86400000);
-        return ListRow({ leading: h("span", { class: "icon-tile warning" }, ico("clock", 20)), title: courseTitle(d.course), sub: `Due ${fmtDate(d.enrollment.dueAt)} · ${d.progress.pct}% complete`, trailing: [Badge(days <= 0 ? "Due today" : `${days} days left`, days <= 7 ? "warning" : ""), Button({ label: "Open", size: "sm", href: `/learn/${d.course.id}${d.next ? "/" + d.next.id : ""}` })] });
-      }), { pad: false, cls: "list-card" }),
+  draw();
+  const offs = ["data:courses", "data:enrollments", "data:posts", "data:certificates"].map((ev) => bus.on(ev, () => body.isConnected && draw()));
+  const el = h("div", { class: "home home-admin" }, [
+    h("div", { class: "home-head" }, [
+      h("div", {}, [h("h1", { id: "page-title", tabindex: "-1" }, `${greeting()}, ${first(user)}! 👋`), h("p", { class: "home-sub" }, "Here's your LMS & Community overview for today.")]),
+      h("div", { class: "home-filters" }, [periodSel, rangeBox]),
     ]),
-    h("section", {}, [
-      SectionTitle("In progress", Button({ label: "My Learning", variant: "ghost", size: "sm", iconRight: "arrow-right", href: "/my-learning" })),
-      cont.length
-        ? h("div", { class: "grid grid-2" }, cont.slice(0, 4).map((c) => CourseCard({ course: c.course, href: `/learn/${c.course.id}${c.next ? "/" + c.next.id : ""}`, progress: c.progress.pct })))
-        : Card(EmptyState({ icon: "book", title: "Nothing in progress", description: "Find a course that fits your goals and start learning.", action: Button({ label: "Explore courses", variant: "primary", href: "/explore" }) })),
-    ]),
-    h("section", {}, [
-      SectionTitle("Recommended for you", Button({ label: "Explore all", variant: "ghost", size: "sm", iconRight: "arrow-right", href: "/explore" }), "Based on your skill gaps"),
-      recs.length ? h("div", { class: "grid grid-3" }, recs.map((r) => CourseCard({ course: r.course, href: `/explore/${r.course.id}`, reason: r.reason }))) : Card(EmptyState({ icon: "sparkles", title: "You're enrolled in everything", description: "New courses will show up here." })),
-    ]),
+    body,
   ]);
-
-  const right = h("div", { class: "stack-lg" }, [
-    !guideDone && h("div", { class: "card card-pad guide-promo" }, [
-      h("div", { class: "row" }, [h("span", { class: "icon-tile" }, ico("sparkles", 20)), h("div", {}, [h("h3", {}, "New here?"), h("p", { class: "small muted" }, "A 3-minute guided tour — you'll complete your first lesson.")])]),
-      h("div", { style: "margin-top:14px" }, GuideButton("first-lesson", { label: "Guide me through it", variant: "primary" })),
-    ]),
-    h("section", {}, [
-      SectionTitle("Skills to grow", Button({ label: "All skills", variant: "ghost", size: "sm", href: "/skills" })),
-      Card(h("div", { class: "stack" }, skills.map((s) => MeterRow(s.skill.name, s.level, { target: s.target }))), { cls: "" }),
-    ]),
-    h("section", {}, [
-      SectionTitle("Community", Button({ label: "Open", variant: "ghost", size: "sm", href: "/community" })),
-      Card(posts.map((p) => ListRow({ leading: Avatar(userById(p.authorId), "sm"), title: p.title, sub: `${userById(p.authorId)?.name.split(" ")[0]} · ${p.comments.length} replies · ${timeAgo(p.at)}`, href: `/community?post=${p.id}` })), { pad: false, cls: "list-card" }),
-    ]),
-    h("section", {}, [
-      SectionTitle("Achievements", Button({ label: "All", variant: "ghost", size: "sm", href: "/achievements" })),
-      Card(h("div", { class: "row wrap" }, [
-        ...badges.map((b) => h("span", { class: ["ach-mini", b.earned && "is-earned"], title: `${b.title}${b.earned ? "" : " (locked)"}`, "aria-label": `${b.title}: ${b.earned ? "earned" : "locked"}` }, ico(b.icon, 20))),
-        h("span", { class: "small muted" }, `${earned.length}/${badges.length} earned`),
-      ])),
-    ]),
-  ]);
-
-  return h("div", { class: "stack-lg" }, [nextHost, hero, statsRow, h("div", { class: "dash-cols" }, [left, right])]);
+  return { el, destroy: () => offs.forEach((o) => o()) };
 }
-const courseCerts = (user) => String(certificatesFor(user.id).length);
+
+function EmptyAction(title, text, label, href) {
+  return h("div", { class: "panel-empty" }, [h("strong", {}, title), h("span", { class: "small muted" }, text), Button({ label, variant: "primary", size: "sm", href })]);
+}
 
 // ---------------------------------------------------------------- Instructor
-function InstructorDashboard(user) {
-  const mine = listCourses({ instructorId: user.id });
-  const stats = mine.map(courseStats);
-  const enrolled = stats.reduce((n, s) => n + s.enrolled, 0);
-  const avgCompletion = stats.length ? Math.round(stats.filter((s) => s.enrolled).reduce((n, s) => n + s.avgProgress, 0) / Math.max(1, stats.filter((s) => s.enrolled).length)) : 0;
-  const reviews = pendingReviews(user.id);
-  const drafts = mine.filter((c) => c.status === "draft");
-  const questions = listPosts({ kind: "question" }).filter((p) => !hasExpertAnswer(p));
-  const guideDone = guideEngine.progressFor("create-first-course")?.status === "completed";
+function InstructorHome(user) {
+  const body = h("div", { class: "home-grid" });
+  function draw() {
+    const mine = listCourses({ instructorId: user.id });
+    const ids = new Set(mine.map((c) => c.id));
+    const drafts = mine.filter((c) => c.status === "draft");
+    const reviews = pendingSubmissions(ids);
+    const questions = unansweredQuestions(ids);
+    const learners = new Set(enrollmentsForCourses(ids).map((e) => e.userId)).size;
+    const recent = mine.slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 4);
+    body.replaceChildren(
+      h("div", { class: "kpi-row kpi-4" }, [
+        Kpi({ icon: "cap", tone: "green", value: mine.length, label: "My Courses", note: `${mine.filter((c) => c.status === "published").length} published`, href: "/courses" }),
+        Kpi({ icon: "pencil", tone: "blue", value: drafts.length, label: "Courses to Finish", note: "drafts", href: "/courses?status=draft" }),
+        Kpi({ icon: "clipboard", tone: "orange", value: reviews.length, label: "Reviews Due", note: "assignment submissions", href: "/submissions" }),
+        Kpi({ icon: "message", tone: "purple", value: questions.length, label: "Unanswered Questions", note: `${fmt(learners)} learners in your courses`, href: "/community?view=unanswered" }),
+      ]),
+      h("div", { class: "home-row row-3b" }, [
+        Panel({ title: "Courses to Finish", icon: "pencil", iconTone: "blue", action: ViewAll("/courses?status=draft"), children: drafts.length
+          ? h("div", { class: "course-rows" }, drafts.slice(0, 4).map((c) => h("a", { class: "course-row", href: `#/builder/${c.id}` }, [h("div", { class: "course-row-thumb" }, Cover(c, 62)), h("div", { class: "course-row-main" }, [h("div", { class: "course-row-title truncate" }, courseTitle(c)), h("div", { class: "course-row-meta" }, [h("span", {}, [ico("file-text", 16), pluralize(lessonsOf(c).length, "Lesson")]), h("span", {}, `Edited ${timeAgo(c.updatedAt)}`)])]), h("span", { class: "btn btn-primary btn-sm" }, "Continue")])))
+          : EmptyAction("No drafts", "Everything you started is published or in review.", "Create Course", "/builder/new") }),
+        Panel({ title: "Submissions Awaiting Review", icon: "clipboard", iconTone: "orange", action: ViewAll("/submissions"), children: reviews.length
+          ? h("div", { class: "disc-list" }, reviews.slice(0, 4).map((r) => { const u = userById(r.enrollment.userId); return h("a", { class: "disc-row", href: "#/submissions" }, [h("span", { class: "disc-avatar", style: avatarBg(u) }, initials(u?.name || "?")), h("span", { class: "disc-main" }, [h("span", { class: "disc-title" }, r.lesson?.title || "Assignment"), h("span", { class: "disc-sub" }, `${u?.name || "Learner"} • ${courseTitle(r.course)} • ${timeAgo(r.submission.at)}`)]), ico("chevron-right", 20)]); }))
+          : EmptyAction("No reviews due", "New assignment submissions will appear here.", "Open Submissions", "/submissions") }),
+        Panel({ title: "Unanswered Questions", icon: "message", iconTone: "purple", action: ViewAll("/community?view=unanswered"), children: questions.length
+          ? h("div", { class: "disc-list" }, questions.slice(0, 3).map(DiscussionRow))
+          : EmptyAction("No unanswered questions", "Learner questions from your courses land here.", "Open Community", "/community") }),
+      ]),
+      h("div", { class: "home-row row-2" }, [
+        Panel({ title: "My Courses", icon: "cap", action: ViewAll("/courses"), children: recent.length ? h("div", { class: "course-rows" }, recent.map(CourseRow)) : EmptyAction("No courses yet", "Create your first course.", "Create Course", "/builder/new") }),
+        Panel({ title: "Quick Actions", icon: "zap", children: h("div", { class: "qa-list" }, [
+          h("a", { class: "qa-item tone-green", href: "#/builder/new", "data-guide-target": "courses.new-dashboard" }, [ico("plus", 24), "Create Course"]),
+          h("a", { class: "qa-item tone-orange", href: "#/submissions" }, [ico("clipboard", 24), "Review Submissions"]),
+          h("a", { class: "qa-item tone-purple", href: "#/community?view=unanswered" }, [ico("message", 24), "Answer Questions"]),
+          h("a", { class: "qa-item tone-blue", href: "#/progress" }, [ico("report", 24), "Learner Progress"]),
+        ]) }),
+      ]),
+    );
+  }
+  draw();
+  const offs = ["data:courses", "data:enrollments", "data:posts"].map((ev) => bus.on(ev, () => body.isConnected && draw()));
+  const el = h("div", { class: "home home-instructor" }, [
+    h("div", { class: "home-head" }, [h("div", {}, [h("h1", { id: "page-title", tabindex: "-1" }, `${greeting()}, ${first(user)}! 👋`), h("p", { class: "home-sub" }, "Here's what needs your attention in your courses today.")])]),
+    body,
+  ]);
+  return { el, destroy: () => offs.forEach((o) => o()) };
+}
+const enrollmentsForCourses = (ids) => load("enrollments").filter((e) => ids.has(e.courseId));
 
-  const attention = [
-    ...reviews.slice(0, 3).map((r) => ({ icon: "upload", tone: "warning", title: `Review ${r.user.name.split(" ")[0]}'s assignment`, sub: `${courseTitle(r.course)} · ${r.lesson?.title}`, href: "/learners" })),
-    ...questions.slice(0, 2).map((q) => ({ icon: "message", tone: "", title: `Answer: ${q.title}`, sub: `${userById(q.authorId)?.name} asked ${timeAgo(q.at)}`, href: `/community?post=${q.id}` })),
-    ...drafts.map((c) => ({ icon: "edit", tone: "", title: `Finish “${courseTitle(c)}”`, sub: `Draft · ${pluralize(lessonsOf(c).length, "lesson")}`, href: `/builder/${c.id}` })),
-  ];
+// ---------------------------------------------------------------- Learner
+function LearnerHome(user) {
+  const root = h("div", { class: "home home-learner" });
+  function draw() {
+    const es = enrollmentsFor(user.id).filter((e) => getCourse(e.courseId));
+    const progress = es.map((e) => ({ e, course: getCourse(e.courseId), p: courseProgress(user.id, e.courseId) }));
+    const completed = progress.filter((x) => x.p.status === "completed").length;
+    const inProgress = progress.filter((x) => x.p.status === "in-progress").length;
+    const certs = certificatesFor(user.id).filter((c) => !c.revoked);
+    const cont = continueLearning(user.id);
+    const top = cont.find((c) => c.next) || cont[0];
+    const lessonsTotal = progress.reduce((n, x) => n + x.p.total, 0);
+    const lessonsDone = progress.reduce((n, x) => n + x.p.done, 0);
+    const overall = lessonsTotal ? Math.round((lessonsDone / lessonsTotal) * 100) : null;
+    const due = dueSoon(user.id).slice(0, 3);
+    const mine = progress.slice().sort((a, b) => (b.e.lastActiveAt || b.e.startedAt || 0) - (a.e.lastActiveAt || a.e.startedAt || 0)).slice(0, 4);
 
-  return h("div", { class: "stack-lg" }, [
-    PageHeader({ eyebrow: `${greeting()}, ${user.name.split(" ")[0]}`, title: "What needs your attention?", sub: "Your courses, learners and the things waiting on you.", actions: [Button({ label: "New course", icon: "plus", variant: "primary", href: "/builder/new", attrs: { "data-guide-target": "courses.new-dashboard" } })] }),
-    !guideDone && h("div", { class: "hero" }, [
-      h("div", { class: "row wrap" }, [
-        h("span", { class: "icon-tile", style: "background:rgba(255,255,255,.18);color:#fff" }, ico("rocket", 22)),
-        h("div", { class: "grow", style: "min-width:220px" }, [h("h3", {}, "Create your first course in 4 minutes"), h("p", { style: "opacity:.85" }, "A guided walkthrough right inside the builder — name it, structure it, preview it, publish it.")]),
-        GuideButton("create-first-course", { label: "Guide me", variant: "secondary" }),
+    const main = h("div", { class: "learner-main" }, [
+      h("div", { class: "learner-hello" }, [
+        h("span", { class: "hello-avatar", style: avatarBg(user), "aria-hidden": "true" }, initials(user.name)),
+        h("div", {}, [h("h1", { id: "page-title", tabindex: "-1" }, `${greeting()}, ${first(user)}! 👋`), h("p", { class: "home-sub" }, "Continue your learning, track your progress and achieve your goals.")]),
       ]),
+      h("div", { class: "kpi-row kpi-4 kpi-compact" }, [
+        Kpi({ icon: "play-circle", tone: "purple", value: es.length, label: "Enrolled Courses", href: "/my-learning" }),
+        Kpi({ icon: "check-circle", tone: "green", value: completed, label: "Completed", href: "/my-learning?tab=done" }),
+        Kpi({ icon: "clock", tone: "blue", value: inProgress, label: "In Progress", href: "/my-learning?tab=active" }),
+        Kpi({ icon: "trophy", tone: "orange", value: certs.length, label: "Certificates", href: "/certificates" }),
+      ]),
+      Panel({ title: "Continue Learning", icon: "play-circle", cls: "panel-continue", children: top ? ContinueCard(user, top) : NewLearner(es.length) }),
+      Panel({ title: "My Courses", icon: "cap", action: ViewAll("/my-learning", "View All Courses"), children: mine.length
+        ? h("div", { class: "mini-courses" }, mine.map((x) => MiniCourse(user, x)))
+        : EmptyAction("No courses yet", "Courses assigned to you, and courses you join, appear here.", "Browse Courses", "/catalog") }),
+    ]);
+
+    const side = h("div", { class: "learner-side" }, [
+      h("div", { class: "card streak-card", "data-streak": String(user.streak || 0) }, [
+        h("span", { class: "streak-icon" }, ico("calendar-days", 40)),
+        h("div", {}, [h("div", { class: "streak-title" }, ["Learning Streak ", h("span", { "aria-hidden": "true" }, "🔥")]), h("div", { class: "streak-value" }, pluralize(user.streak || 0, "Day")), h("div", { class: "streak-sub" }, (user.streak || 0) ? "Keep learning to build your streak!" : "Complete a lesson today to start a streak!")]),
+      ]),
+      h("div", { class: "card side-card" }, [
+        h("div", { class: "side-card-head" }, [ico("bar-chart", 26), h("h2", {}, "My Learning Progress")]),
+        h("div", { class: "row-between overall-row" }, [h("span", {}, "Overall Progress"), h("strong", {}, overall == null ? "—" : `${overall}%`)]),
+        overall == null ? h("p", { class: "small muted" }, "Enrol in a course to start tracking progress.") : Progress(overall, { size: "lg", label: "Overall progress" }),
+      ]),
+      h("div", { class: "card cert-card" }, [
+        h("div", { class: "cert-card-text" }, [
+          h("div", { class: "side-card-head" }, [ico("rosette", 30), h("h2", {}, "My Certificates")]),
+          h("div", { class: "cert-card-row" }, [h("span", { class: "cert-count" }, String(certs.length)), h("span", {}, certs.length === 1 ? "Certificate Earned" : "Certificates Earned"), h("a", { class: "pill-link", href: "#/certificates" }, ["View All", ico("arrow-right", 16)])]),
+        ]),
+        h("div", { class: "cert-art", "aria-hidden": "true", html: CERT_ART }),
+      ]),
+      h("div", { class: "card side-card" }, [
+        h("div", { class: "side-card-head" }, [h("span", { class: "tone-text-green" }, ico("calendar-days", 26)), h("h2", {}, "Upcoming / Due Soon")]),
+        due.length ? h("div", { class: "due-list" }, due.map((d) => DueRow(d))) : h("p", { class: "small muted", style: "padding:6px 0" }, "Nothing due soon. Courses with a due date will show here."),
+      ]),
+    ]);
+
+    root.replaceChildren(
+      h("div", { class: "learner-grid" }, [main, side]),
+      h("div", { class: "card quick-bar" }, [
+        h("div", { class: "quick-bar-title" }, [ico("zap", 30), h("h2", {}, "Quick Actions")]),
+        QuickAction({ icon: "book-open", tone: "green", label: "Browse Courses", href: "/catalog", attrs: { "data-guide-target": "home.browse" } }),
+        QuickAction({ icon: "users", tone: "purple", label: "Join Community", href: "/community" }),
+        QuickAction({ icon: "rosette", tone: "orange", label: "My Certificates", href: "/certificates" }),
+        QuickAction({ icon: "sparkle", tone: "violet", label: "Ask AI Assistant", onClick: () => openAgent(), attrs: { "data-ai-assistant": "" } }),
+      ]),
+    );
+  }
+  draw();
+  const offs = ["data:enrollments", "data:courses", "data:certificates", "data:users"].map((ev) => bus.on(ev, () => root.isConnected && draw()));
+  return { el: root, destroy: () => offs.forEach((o) => o()) };
+}
+
+function ContinueCard(user, item) {
+  const { course, progress: p, next, enrollment } = item;
+  const ls = lessonsOf(course);
+  const idx = next ? ls.findIndex((l) => l.id === next.id) + 1 : ls.length;
+  const left = ls.filter((l) => !isLessonDone(enrollment, l.id)).reduce((n, l) => n + (l.duration || 0), 0);
+  const href = `/learn/${course.id}${next ? "/" + next.id : ""}`;
+  return h("div", { class: "continue" }, [
+    h("a", { class: "continue-thumb", href: "#" + href, "aria-label": `Resume ${courseTitle(course)}` }, [Cover(course, 118), h("span", { class: "play-badge" }, ico("play", 26))]),
+    h("div", { class: "continue-main" }, [
+      h("h3", { class: "continue-title" }, courseTitle(course)),
+      h("div", { class: "continue-meta" }, [h("span", {}, [ico("file-text", 20), `Lesson ${idx} of ${ls.length}`]), h("span", {}, [ico("clock", 20), left ? `${left} min left` : "Almost done"])]),
+      h("div", { class: "continue-progress" }, [Progress(p.pct, { size: "lg", label: `${courseTitle(course)} progress` }), h("strong", {}, `${p.pct}%`)]),
     ]),
-    h("div", { class: "grid grid-4" }, [
-      StatCard({ label: "Published courses", value: mine.filter((c) => c.status === "published").length, icon: "layers", foot: `${drafts.length} in draft` }),
-      StatCard({ label: "Active enrolments", value: enrolled, icon: "users", tone: "teal" }),
-      StatCard({ label: "Avg. completion", value: `${avgCompletion}%`, icon: "check-circle", tone: "success" }),
-      StatCard({ label: "Awaiting review", value: reviews.length, icon: "upload", tone: reviews.length ? "warning" : "", foot: reviews.length ? "Learners are waiting on feedback" : "You're all caught up" }),
-    ]),
-    h("div", { class: "dash-cols" }, [
-      h("div", { class: "stack-lg" }, [
-        h("section", {}, [SectionTitle("Actions requiring attention"), attention.length ? Card(attention.map((a) => ListRow({ leading: h("span", { class: ["icon-tile", a.tone] }, ico(a.icon, 20)), title: a.title, sub: a.sub, href: a.href, trailing: ico("chevron-right", 18) })), { pad: false, cls: "list-card" }) : Card(EmptyState({ icon: "check-circle", title: "Nothing needs attention", description: "Great work — check back later." }))]),
-        h("section", {}, [SectionTitle("Your courses", Button({ label: "All courses", variant: "ghost", size: "sm", href: "/courses" })), h("div", { class: "grid grid-2" }, mine.slice(0, 4).map((c) => CourseCard({ course: c, href: `/builder/${c.id}`, badge: StatusBadge(c.status) })))]),
-      ]),
-      h("div", { class: "stack-lg" }, [
-        h("section", {}, [SectionTitle("Engagement"), Card([h("div", { class: "muted small", style: "margin-bottom:8px" }, "Lesson completions · last 30 days"), BarChart(activitySeries(30).map((d) => ({ label: d.date.toLocaleDateString(undefined, { month: "short", day: "numeric" }), value: d.value })), { ariaLabel: "Learning activity over 30 days", showEvery: 7 })])]),
-        h("section", {}, [SectionTitle("Where learners drop off"), Card(stats.filter((s) => s.enrolled).slice(0, 3).map((s) => h("div", { class: "stack-sm", style: "margin-bottom:14px" }, [h("div", { class: "row-between small" }, [h("strong", {}, courseTitle(s.course)), h("span", { class: "muted" }, `${s.completed}/${s.enrolled} finished`)]), MeterRow("Avg progress", s.avgProgress, { tone: "" })])))]),
-      ]),
+    h("a", { class: "resume-btn", href: "#" + href, "data-guide-target": "dashboard.continue" }, [ico("play", 22), p.done ? "Resume" : "Start"]),
+  ]);
+}
+
+function NewLearner(count) {
+  return h("div", { class: "panel-empty" }, [
+    h("strong", {}, count ? "You've finished everything you're enrolled in" : "Start your first course"),
+    h("span", { class: "small muted" }, count ? "Pick something new from the catalogue." : "Courses assigned to you appear here. You can also browse the courses open to you."),
+    Button({ label: "Browse Courses", icon: "book-open", variant: "primary", href: "/catalog" }),
+  ]);
+}
+
+function MiniCourse(user, x) {
+  const next = nextLesson(x.course, x.e);
+  const href = x.p.status === "completed" ? `/explore/${x.course.id}` : `/learn/${x.course.id}${next ? "/" + next.id : ""}`;
+  return h("div", { class: "mini-course card" }, [
+    h("a", { href: "#" + href, class: "mini-thumb", tabindex: "-1", "aria-hidden": "true" }, Cover(x.course, 88)),
+    h("div", { class: "mini-menu" }, Dropdown({ icon: "more", variant: "ghost", size: "sm", title: `Options for ${courseTitle(x.course)}`, align: "right", items: [
+      { label: x.p.status === "completed" ? "Review course" : "Resume", icon: "play", href },
+      { label: "Course details", icon: "info", href: `/explore/${x.course.id}` },
+      { label: "Ask a question", icon: "message", href: `/community?course=${x.course.id}` },
+    ] })),
+    h("a", { class: "mini-body", href: "#" + href }, [
+      h("div", { class: "mini-title" }, courseTitle(x.course)),
+      h("div", { class: "mini-meta" }, [ico("file-text", 16), pluralize(x.p.total, "Lesson")]),
+      h("div", { class: "mini-progress" }, [Progress(x.p.pct, { size: "sm", label: `${courseTitle(x.course)} progress` }), h("strong", {}, `${x.p.pct}%`)]),
     ]),
   ]);
 }
 
-// ---------------------------------------------------------------- Admin
-function AdminDashboard(user) {
-  const s = orgStats();
-  const attention = attentionItems().slice(0, 5);
-  const tops = topCourses().slice(0, 4);
-  const dept = byDepartment();
-  const c = s.certsByStatus;
-  return h("div", { class: "stack-lg" }, [
-    PageHeader({ eyebrow: `${greeting()}, ${user.name.split(" ")[0]}`, title: "Organisation overview", sub: "Learning activity, completion and skills across your workforce.", actions: [Button({ label: "Analytics", icon: "chart", href: "/analytics" }), Button({ label: "New course", icon: "plus", variant: "primary", href: "/builder/new" })] }),
-    h("div", { class: "grid grid-4" }, [
-      StatCard({ label: "Active learners (7d)", value: `${s.active}/${s.learners}`, icon: "users", foot: `${s.activePct}% engaged` }),
-      StatCard({ label: "Completion rate", value: `${s.completionRate}%`, icon: "check-circle", tone: "success", foot: `${s.completions} of ${s.enrollments} enrolments` }),
-      StatCard({ label: "Avg. assessment score", value: `${s.avgScore}%`, icon: "clipboard", tone: "teal" }),
-      StatCard({ label: "Certificates", value: s.certs, icon: "award", tone: c.expired || c.expiring ? "warning" : "", foot: `${c.expiring} expiring · ${c.expired} expired` }),
-    ]),
-    h("div", { class: "dash-cols" }, [
-      h("div", { class: "stack-lg" }, [
-        h("section", {}, [SectionTitle("Learning activity", null, "Lessons completed per day"), Card(BarChart(activitySeries(30).map((d) => ({ label: d.date.toLocaleDateString(undefined, { month: "short", day: "numeric" }), value: d.value })), { height: 180, ariaLabel: "Learning activity over 30 days" }))]),
-        h("section", {}, [SectionTitle("Needs attention", Button({ label: "Certifications", variant: "ghost", size: "sm", href: "/certifications" })), attention.length ? Card(attention.map((a) => ListRow({ leading: h("span", { class: ["icon-tile", a.severity === "danger" ? "danger" : "warning"] }, ico(a.kind === "cert" ? "award" : "clock", 20)), title: a.text, sub: a.severity === "danger" ? "Action required" : "Coming up" })), { pad: false, cls: "list-card" }) : Card(EmptyState({ icon: "check-circle", title: "All clear" }))]),
-        h("section", {}, [SectionTitle("Top courses"), Card(tops.map((t) => ListRow({ leading: Cover(t.course, 40, 18), title: courseTitle(t.course), sub: `${t.enrolled} enrolled · ${t.completed} completed`, trailing: h("div", { style: "width:110px" }, Progress(t.avgProgress, { size: "sm" })) })), { pad: false, cls: "list-card" })]),
-      ]),
-      h("div", { class: "stack-lg" }, [
-        h("section", {}, [SectionTitle("Manager insights"), Card(h("div", { class: "stack" }, [MeterRow("Completion", s.completionRate, { tone: "" }), MeterRow("Assessment score", s.avgScore, { tone: "" }), MeterRow("Skill readiness", s.skillReadiness, { tone: "teal" }), h("p", { class: "xs muted" }, "Skill readiness = current skill level vs. each person's target.")]))]),
-        h("section", {}, [SectionTitle("Progress by team"), Card(h("div", { class: "stack" }, dept.map((d) => MeterRow(d.dept, d.pct, { tone: "" }))))]),
-        h("section", {}, [SectionTitle("Certificate health"), Card(StackedBar([{ label: "Valid", value: c.valid, color: "var(--c-success)" }, { label: "Expiring", value: c.expiring, color: "#F59E0B" }, { label: "Expired", value: c.expired, color: "var(--c-danger)" }]))]),
-      ]),
-    ]),
+function DueRow(d) {
+  const days = Math.ceil((d.enrollment.dueAt - Date.now()) / 86400000);
+  const n = d.next;
+  const [icon, tone, text] = n?.type === "quiz" ? ["book-open", "purple", `Take Quiz – ${n.title}`]
+    : n?.type === "assignment" ? ["clipboard", "blue", `Submit Assignment – ${n.title}`]
+    : ["play-circle", "purple", n ? `Complete “${n.title}” Lesson` : `Finish ${courseTitle(d.course)}`];
+  const pill = days < 0 ? ["Overdue", "red"] : days === 0 ? ["Due Today", "red"] : days <= 2 ? [`Due in ${days} Day${days === 1 ? "" : "s"}`, "red"] : days <= 4 ? [`Due in ${days} Days`, "orange"] : [`Due in ${days} Days`, "blue"];
+  return h("a", { class: "due-row", href: `#/learn/${d.course.id}${n ? "/" + n.id : ""}` }, [
+    h("span", { class: ["due-icon", `tone-${tone}`] }, ico(icon, 24)),
+    h("span", { class: "due-main" }, [h("span", { class: "due-title" }, text), h("span", { class: "due-sub" }, courseTitle(d.course))]),
+    h("span", { class: ["due-pill", `tone-${pill[1]}`] }, pill[0]),
   ]);
 }
+
+const CERT_ART = `<svg viewBox="0 0 120 96"><defs><linearGradient id="ca1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#C4B5FD"/><stop offset="1" stop-color="#8B5CF6"/></linearGradient><linearGradient id="ca2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FDE68A"/><stop offset="1" stop-color="#F59E0B"/></linearGradient></defs>
+<g transform="rotate(-6 60 48)"><rect x="10" y="10" width="96" height="70" rx="6" fill="url(#ca1)"/><rect x="16" y="16" width="84" height="58" rx="4" fill="#fff"/><rect x="20" y="20" width="76" height="50" rx="3" fill="none" stroke="#FCD34D" stroke-width="1.5"/>
+<rect x="36" y="28" width="44" height="5" rx="2.5" fill="#F59E0B"/><rect x="30" y="40" width="56" height="3" rx="1.5" fill="#CBD5E1"/><rect x="34" y="47" width="48" height="3" rx="1.5" fill="#CBD5E1"/><rect x="30" y="58" width="22" height="2.5" rx="1.2" fill="#94A3B8"/></g>
+<circle cx="92" cy="70" r="13" fill="url(#ca2)" stroke="#fff" stroke-width="2"/><path d="M85 80l-4 13 6-3 4 5 3-12zM99 80l4 13-6-3-4 5-3-12z" fill="#F59E0B"/><circle cx="92" cy="70" r="7" fill="none" stroke="#fff" stroke-width="1.5"/></svg>`;

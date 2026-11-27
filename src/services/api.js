@@ -84,6 +84,7 @@ export const api = {
   markAllNotificationsRead: () => post("/notifications/read-all"),
   systemStatus: () => get("/system/status"), // admin: database, storage, AI provider, CORS — no secrets
   settings: () => get("/settings"),
+  orgSubscription: () => get("/org/subscription"), // admin: this organization's LMS plan (owned by the platform's billing)
   updateSettings: (patch) => put("/settings", patch),
 
   // courses
@@ -145,7 +146,7 @@ export const api = {
   // certificates
   certificates: (all) => get("/certificates" + (all ? "?all=true" : "")),
   verifyCertificate: (number) => get(`/certificates/verify/${encodeURIComponent(number)}`),
-  revokeCertificate: (id) => post(`/certificates/${id}/revoke`),
+  revokeCertificate: (id, reason) => post(`/certificates/${id}/revoke`, { reason }), // admin; reason is audited
   renewCertificate: (id) => post(`/certificates/${id}/renew`),
 
   // quizzes
@@ -167,6 +168,13 @@ export const api = {
   togglePinPost: (postId) => post(`/community/posts/${postId}/pin`),
   groups: () => get("/community/groups"),
   toggleGroupMembership: (groupId) => post(`/community/groups/${groupId}/toggle-membership`),
+  createGroup: (body) => post("/community/groups", body), // admin: {name, description}
+  markAnswered: (postId) => post(`/community/posts/${postId}/answered`), // author or staff; toggles
+  closePost: (postId) => post(`/community/posts/${postId}/close`), // staff; toggles
+  reportPost: (postId, reason) => post(`/community/posts/${postId}/report`, { reason }),
+  communityReports: () => get("/community/reports"), // staff: open reports, one row per post
+  dismissReports: (postId) => post(`/community/posts/${postId}/reports/dismiss`),
+  returnCourse: (id, feedback) => post(`/courses/${id}/return`, { feedback }), // admin review: back to draft with feedback
 
   // skills library + mappings + learner standing + learning paths
   skills: (includeInactive) => get("/skills" + (includeInactive ? "?includeInactive=true" : "")),

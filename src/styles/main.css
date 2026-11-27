@@ -298,3 +298,28 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .course-card-foot { margin-top: auto; padding-top: var(--s-2); }
 
 @media print { .no-print { display: none !important; } }
+
+/* ---------------------------------------------------------------- pop-ups: reading scale
+   What opens on click (menus, dialogs, side panels, the search list, the assistant, the guide, toasts and tooltips) uses
+   a larger type scale than the base components, so it reads as comfortably as the redesigned screens around it. */
+.menu, .modal, .drawer, .search-results, .agent-panel, .guide-panel, .toast, .tooltip-pop {
+  --fs-xs: 14px; --fs-sm: 16px; --fs-md: 17px; --fs-lg: 19.5px; --fs-xl: 22px; --fs-2xl: 26px; --fs-3xl: 32px;
+}
+.menu, .modal, .drawer, .search-results, .agent-panel, .guide-panel { font-size: var(--fs-md); }
+.menu { min-width: 260px; width: max-content; max-width: 440px; padding: 8px; }
+.menu-item { gap: 12px; padding: 11px 12px; }
+.menu-item .icon { width: 20px; height: 20px; }
+.menu-label { padding: 8px 12px 4px; }
+.modal { width: min(640px, 100%); }
+.modal-lg { width: min(940px, 100%); }
+.drawer { width: min(500px, 100%); }
+.toasts { max-width: min(440px, calc(100% - 32px)); }
+.toast .icon { width: 20px; height: 20px; }
+.tooltip-pop { max-width: 300px; padding: 8px 12px; }
+
+/* ---------------------------------------------------------------- working screens: reading scale
+   Screens without a design mockup (the course workspace, People, Reports, Settings, Community, Certificates, My Learning,
+   the catalogue, lessons …) use a larger type scale so they read comfortably next to the redesigned shell. The screens
+   measured from the mockups (the Home dashboards and the Courses list) keep the base scale they were matched at. */
+.page-inner { --fs-xs: 14px; --fs-sm: 15.5px; --fs-md: 17px; --fs-lg: 19px; --fs-xl: 22px; --fs-2xl: 28px; --fs-3xl: 34px; font-size: var(--fs-md); }
+.page-inner:has(> .home), .page-inner.is-courses { --fs-xs: 12px; --fs-sm: 13px; --fs-md: 15px; --fs-lg: 17px; --fs-xl: 20px; --fs-2xl: 26px; --fs-3xl: 32px; }

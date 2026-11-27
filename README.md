@@ -1,8 +1,19 @@
-# WorkEasyLMS
+# WorkEasy360 LMS & Community
 
-A complete learning-management product: course authoring (with AI drafting), learning player with native video,
-quizzes and assignments, certificates, skills engine with visual learning journeys, community, analytics, a grounded
-AI learning coach with deterministic recommendations, in-product guides, notifications and administration.
+A simple learning platform for small businesses, trainers and their learners: create a course, enrol learners, teach,
+answer questions, track progress and issue certificates. One application with three role-based views — **Academy
+Admin**, **Instructor** and **Learner** — and one WorkEasy360 account per person (a person who teaches and learns
+switches view from the top bar). The structure follows the *LMS & Community Development Note v2*.
+
+| View | Menu |
+| --- | --- |
+| Academy Admin | Home · Courses (All / My Courses / Drafts / In Review / Published / Archived / Certificate Records) · People (learners, instructors, teams) · Community (Feed & Groups / Unanswered Questions / Reported Content) · Reports · Settings (Academy Profile / Learning & Certificates / Roles & Access / Notifications / WorkEasy Connect) |
+| Instructor | Home · My Courses (Assigned / Submissions / Course Results) · Community (My Groups / Questions) · Progress |
+| Learner | Home · My Learning · Courses (catalogue) · Community · Certificates — four bottom tabs on phones |
+
+Common utilities in the top bar: organization and view switch, search, AI Assistant (the contextual assistant), notifications,
+Help & Support. Skills taxonomies, learning journeys, gamification and native third-party connectors are deliberately not
+separate menus (note §13); older links to those screens redirect to the screen that now owns the job.
 
 - **Frontend:** zero-build vanilla ES modules (no Node/npm), hash router, served by any static server.
 - **Backend:** Java 21 / Spring Boot 3.3 / Spring Security (JWT) / JPA / Flyway, PostgreSQL 16 (or H2 for zero-install dev).
@@ -63,9 +74,9 @@ unexpected errors return a generic 500 without internals. Flyway runs at startup
 
 | Role | Can |
 | --- | --- |
-| Learner | Sign up publicly, browse the catalogue (published courses only), take free courses, buy paid ones, learn, take quizzes/assignments, earn certificates, skills, journeys, coach, community |
-| Instructor | Everything a learner can plus: create/edit own courses, enrol learners, review assignments, course analytics, AI drafting, pin discussions |
-| Admin | Everything plus: any course, publish/archive/delete, people management, skills library, certifications, org-wide analytics, settings, automation rules, platform status |
+| Learner | Sign up publicly, browse the catalogue (published courses only), take free courses, buy paid ones, learn, take quizzes/assignments, earn and download certificates, ask questions, report posts |
+| Instructor | Everything a learner can (via the *My Learning* view) plus: create/edit assigned courses, submit for review, enrol learners, review assignments, course results, AI drafting, answer/close/pin discussions, review reported posts |
+| Admin | Everything plus: any course, approve or return courses with feedback, publish/archive/delete, people and teams, community groups, certificate records and audited revocation, reports, settings |
 
 Login (`POST /api/auth/login`) returns an HS256 JWT (`JWT_SECRET`, expiry `JWT_EXPIRY_MINUTES`) sent as
 `Authorization: Bearer …`. Passwords are BCrypt-hashed. Only `/api/auth/**`, certificate verification and the API docs
@@ -89,8 +100,12 @@ refuses maps to `400`, never a `500`. When a session expires mid-use, the app si
   `pg_ctl -D tools/pgdata -o "-p 5432" start`).
 - **dev profile** (default): H2 file database in PostgreSQL mode at `backend/data/we360` — same entities, same
   migrations, zero install.
-- **Migrations** live in `backend/src/main/resources/db/migration` (`V1__init` … `V6__automation_settings`). They run
-  automatically at startup. Never edit an applied migration (Flyway checksums will fail); add `V7__<change>.sql`.
+- **Migrations** live in `backend/src/main/resources/db/migration` (`V1__init` … `V13__certificate_snapshot`). They run
+  automatically at startup. Never edit an applied migration (Flyway checksums will fail); add `V14__<change>.sql`.
+  `V12` adds answered/closed question threads and post reports; `V13` stores each certificate's course title, issuer and
+  enrolment at issue (older certificates are not backfilled from today's titles).
+- **Known issue:** `V11__organizations` uses PostgreSQL's `timestamptz`, which H2 doesn't understand, so the H2 `dev`
+  profile can't migrate a fresh database. Use the PostgreSQL profile until a follow-up migration strategy for H2 exists.
   Migrations are additive and production-safe (no data-destroying statements).
 - **Seed data** (`DataSeeder`) runs only when the `users` table is empty and `APP_SEED_ENABLED=true`. It is idempotent
   and matches the frontend's offline seed (`src/lib/mockData.js`), so demo ids (`u-maya`, `c-sales`, …) line up.
@@ -312,6 +327,9 @@ provider and CORS without secrets.
 | Backend compile | `cd backend && mvn -q -DskipTests compile` |
 | API smoke / security | curl against `/api/...` (401 without token, 403 for wrong role, 404/409 guards) |
 | Browser regression (71 suites) | `index.html?as=<role>&selftest=<suite>` — see below |
+
+The suites predate the LMS & Community restructure: those that drive the removed Skills, Journeys and Coach screens
+are expected to fail and should be retired; suites that open old routes (`#/analytics`, `#/learners`, …) follow redirects.
 
 Browser suites live in `tests/` (`selftest.js` registers `suites_video.js`, `suites_skills.js`,
 `suites_analytics.js`, `suites_ai.js`, `suites_coach.js`, `suites_commerce.js`, `suites_agent.js`,

@@ -59,6 +59,25 @@ export function resetAll() {
 // ---- session (mock authentication) ----
 const SESSION_KEY = PREFIX + "session";
 
+// "Remember me" off: the session ends when the browser closes. Sign-in sets a browser-session cookie (no expiry, so the
+// browser drops it on exit, and every tab shares it); a later start that finds the "don't remember" flag but no cookie
+// signs the person out. Opening a second tab keeps the session.
+const NO_REMEMBER_KEY = PREFIX + "noRemember";
+const ALIVE_COOKIE = "we360_alive";
+const aliveCookie = () => { try { return document.cookie.split("; ").some((c) => c === `${ALIVE_COOKIE}=1`); } catch { return false; } };
+export function setRemember(on) {
+  try {
+    if (on) localStorage.removeItem(NO_REMEMBER_KEY);
+    else { localStorage.setItem(NO_REMEMBER_KEY, "1"); document.cookie = `${ALIVE_COOKIE}=1; path=/; SameSite=Lax`; }
+  } catch {}
+}
+try {
+  if (localStorage.getItem(NO_REMEMBER_KEY) === "1" && !aliveCookie()) {
+    localStorage.removeItem(SESSION_KEY); localStorage.removeItem(NO_REMEMBER_KEY);
+    setToken(null);
+  }
+} catch {}
+
 export function getSession() {
   try {
     return JSON.parse(localStorage.getItem(SESSION_KEY)) || null;
@@ -67,10 +86,31 @@ export function getSession() {
   }
 }
 
+// ---- role-based views (spec 1.1): one account, a clear switch between the views its role allows ----
+// The person's real role never changes here (the backend authorises every call from the signed JWT); the view only
+// decides which workspace the UI shows. An admin can work as an instructor or learn; an instructor can learn.
+export const VIEWS_BY_ROLE = { admin: ["admin", "instructor", "learner"], instructor: ["instructor", "learner"], learner: ["learner"], platform: ["platform"] };
+const VIEW_KEY = PREFIX + "view";
+function storedView(userId) {
+  try { const v = JSON.parse(localStorage.getItem(VIEW_KEY)); return v?.userId === userId ? v.view : null; } catch { return null; }
+}
+export function setView(view) {
+  const s = getSession();
+  const u = s && load("users").find((x) => x.id === s.userId);
+  if (!u || !(VIEWS_BY_ROLE[u.role] || []).includes(view)) return;
+  try { localStorage.setItem(VIEW_KEY, JSON.stringify({ userId: u.id, view })); } catch {}
+  bus.emit("session");
+}
+
+/** The signed-in person as the UI should see them: `role` is the active view, `baseRole` the account's real role. */
 export function getUser() {
   const s = getSession();
   if (!s) return null;
-  return load("users").find((u) => u.id === s.userId) || null;
+  const u = load("users").find((x) => x.id === s.userId) || null;
+  if (!u) return null;
+  const view = storedView(u.id);
+  if (!view || view === u.role || !(VIEWS_BY_ROLE[u.role] || []).includes(view)) return u;
+  return { ...u, role: view, baseRole: u.role };
 }
 
 export function login(userId) {
@@ -79,7 +119,7 @@ export function login(userId) {
 }
 
 export function logout() {
-  try { localStorage.removeItem(SESSION_KEY); } catch {}
+  try { localStorage.removeItem(SESSION_KEY); localStorage.removeItem(VIEW_KEY); } catch {}
   setToken(null);
   bus.emit("session");
 }

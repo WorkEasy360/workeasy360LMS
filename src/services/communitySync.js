@@ -9,7 +9,7 @@ function toLocalPost(dto) {
   return {
     id: dto.id, authorId: dto.authorId, kind: dto.kind, title: dto.title, body: dto.body,
     at: new Date(dto.createdAt).getTime(), groupId: dto.groupId, courseId: dto.courseId, lessonId: dto.lessonId,
-    pinned: dto.pinned, reactions: { like: dto.reactions.like || [], insight: dto.reactions.insight || [], celebrate: dto.reactions.celebrate || [] },
+    pinned: dto.pinned, answered: !!dto.answered, closed: !!dto.closed, reactions: { like: dto.reactions.like || [], insight: dto.reactions.insight || [], celebrate: dto.reactions.celebrate || [] },
     comments: (dto.comments || []).map((c) => ({ id: c.id, authorId: c.authorId, body: c.body, at: new Date(c.createdAt).getTime(), parentId: c.parentId, likes: c.likedBy || [] })),
   };
 }

@@ -1,27 +1,44 @@
 /* WorkEasy360 design tokens: the WorkEasy360 brand palette shared with WorkEasy360 Booking */
 :root {
-  --c-navy: #13222E;
-  --c-navy-light: #1E3344;
+  /* WorkEasy360 LMS & Community: dark-teal navigation, bright green actions, soft tinted tiles */
+  --c-navy: #0C2B33;
+  --c-navy-light: #123A43;
+  --c-side: #0C2B33;
+  --c-side-2: #0A242B;
   --c-accent: #FFC940;
 
-  --c-bg: #F6F8F9;
+  --c-bg: #F4F7FA;
   --c-surface: #FFFFFF;
-  --c-surface-2: #F9FAFB;
-  --c-subtle: #EEF3F2;
-  --c-hover: #F3F4F6;
-  --c-border: #E1E7EB;
-  --c-border-strong: #D1D9E0;
-  --c-text: #17232D;
-  --c-text-2: #374151;
-  --c-muted: #667581;
-  --c-placeholder: #94A3B0;
+  --c-surface-2: #F8FAFC;
+  --c-subtle: #E8EDF2;
+  --c-hover: #F1F5F9;
+  --c-border: #E6EBF1;
+  --c-border-strong: #D5DCE5;
+  --c-text: #0F1B2D;
+  --c-text-2: #1F2A3C;
+  --c-muted: #5B6676;
+  --c-placeholder: #8C96A5;
 
-  --c-primary: #00BF62;
-  --c-primary-rgb: 0, 191, 98;
-  --c-primary-hover: #008F49;
-  --c-primary-press: #008F49;
-  --c-primary-soft: #E6F9F0;
-  --c-primary-ink: #008F49; /* brand green for text: #00BF62 is too light for small text on white */
+  --c-primary: #16A34A;
+  --c-primary-rgb: 22, 163, 74;
+  --c-primary-hover: #15803D;
+  --c-primary-press: #116A32;
+  --c-primary-soft: #E8F8EE;
+  --c-primary-ink: #15803D;
+  --c-primary-bright: #22C55E;
+  --c-primary-grad: linear-gradient(180deg, #22B455 0%, #13873D 100%);
+
+  /* tinted families used by tiles, pills and quick actions */
+  --c-purple: #7C3AED;
+  --c-purple-ink: #6D28D9;
+  --c-purple-soft: #F3EEFF;
+  --c-purple-line: #D9C8FF;
+  --c-blue: #2563EB;
+  --c-blue-soft: #EAF2FF;
+  --c-orange: #F59E0B;
+  --c-orange-ink: #C2410C;
+  --c-orange-soft: #FFF3E3;
+  --c-red-soft: #FDECEC;
 
   --c-teal: #0F766E;
   --c-teal-soft: #F0FDFA;
@@ -38,7 +55,7 @@
   --c-focus: #008F49;
   --c-scrim: rgba(19, 34, 46, 0.5);
 
-  --font: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font: "Roboto", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
 
   --fs-xs: 12px;
@@ -64,9 +81,9 @@
   --r-xl: 24px;
   --r-full: 999px;
 
-  --sh-1: 0 1px 3px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04);
-  --sh-2: 0 4px 16px rgba(0, 0, 0, 0.12);
-  --sh-3: 0 8px 32px rgba(0, 0, 0, 0.16);
+  --sh-1: 0 1px 2px rgba(15, 27, 45, 0.04), 0 4px 14px rgba(15, 27, 45, 0.05);
+  --sh-2: 0 6px 20px rgba(15, 27, 45, 0.10);
+  --sh-3: 0 12px 36px rgba(15, 27, 45, 0.16);
 
   --t-micro: 180ms;
   --t-panel: 380ms;
@@ -74,9 +91,9 @@
   --ease: cubic-bezier(0.4, 0, 0.2, 1);
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 
-  --sidebar-w: 248px;
-  --sidebar-w-compact: 68px;
-  --topbar-h: 64px;
+  --sidebar-w: 296px;
+  --sidebar-w-compact: 72px;
+  --topbar-h: 71px;
   --guide-w: clamp(340px, 33.333vw, 500px);
 }
 

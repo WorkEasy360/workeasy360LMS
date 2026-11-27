@@ -99,7 +99,7 @@ export async function hydrateMyLearning() {
     const localCerts = load("certificates");
     const byCertKey = new Map(localCerts.map((c) => [`${c.userId}:${c.courseId}`, c]));
     certs.forEach((c) => byCertKey.set(`${c.userId}:${c.courseId}`, {
-      id: c.certificateNumber, userId: c.userId, courseId: c.courseId,
+      id: c.certificateNumber, dbId: c.id, userId: c.userId, courseId: c.courseId,
       issuedAt: ms(c.issuedAt), expiresAt: c.expiresAt ? ms(c.expiresAt) : null,
       revoked: c.status === "REVOKED",
       recipientName: c.recipientName, courseTitle: c.courseTitle, instructorName: c.instructorName, issuer: c.issuer, issuerLogo: c.issuerLogo,

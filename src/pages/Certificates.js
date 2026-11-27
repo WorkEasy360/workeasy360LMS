@@ -6,11 +6,14 @@ import { Tabs } from "../components/Tabs.js";
 import { PageHeader, Card, StatCard } from "../components/Card.js";
 import { StatusBadge, Badge, Avatar } from "../components/Badge.js";
 import { EmptyState } from "../components/States.js";
-import { Input } from "../components/Form.js";
+import { Input, SearchInput } from "../components/Form.js";
 import { openModal, toast, confirmDialog } from "../components/Overlay.js";
 import { certificatesFor, allCertificates, certStatus, verifyCertificateRemote, renewCertificate } from "../services/learning.js";
 import { LoadingState } from "../components/States.js";
 import { getCourse, courseTitle } from "../services/courses.js";
+import { api } from "../services/api.js";
+import { isBackendOnline } from "../lib/store.js";
+import { Textarea } from "../components/Form.js";
 import { userById, settings } from "../services/people.js";
 import { save } from "../lib/store.js";
 import { navigate } from "../router.js";
@@ -98,7 +101,7 @@ export function openCertificate(cert) {
     content: h("div", { class: "stack" }, [CertificateView(cert), h("div", { class: "row-between wrap no-print" }, [h("div", { class: "small muted" }, ["Verification link: ", h("a", { href: `#/verify/${cert.id}`, onclick: (e) => e.currentTarget.closest(".scrim")?.remove() }, `#/verify/${cert.id}`)])])]),
     footer: (close) => [
       Button({ label: "Copy link", icon: "copy", onClick: async () => { try { await navigator.clipboard.writeText(link); toast("Verification link copied"); } catch { toast("Copy failed — select the link manually", { type: "error" }); } } }),
-      Button({ label: "Print / save PDF", icon: "download", variant: "primary", onClick: () => window.print() }),
+      Button({ label: "Download PDF", icon: "download", variant: "primary", attrs: { title: "Opens your browser's print dialog — choose “Save as PDF”." }, onClick: () => window.print() }),
     ],
   });
 }
@@ -107,9 +110,9 @@ function certTile(cert, { onRenew } = {}) {
   const course = getCourse(cert.courseId), status = certStatus(cert);
   return h("div", { class: "card card-pad stack-sm" }, [
     h("div", { class: "row-between" }, [h("div", { class: "row-sm" }, [h("span", { class: "icon-tile" }, ico("award", 20)), h("div", {}, [h("h3", {}, cert.courseTitle || courseTitle(course || { title: "Course" })), h("div", { class: "xs muted" }, `Issued ${fmtDate(cert.issuedAt)}`)])]), StatusBadge(status)]),
-    h("div", { class: "small muted" }, cert.expiresAt ? `${status === "expired" ? "Expired" : "Expires"} ${fmtDate(cert.expiresAt)}` : "Never expires"),
+    h("div", { class: "small muted" }, cert.expiresAt ? `${status === "expired" ? "Expired" : "Expires"} ${fmtDate(cert.expiresAt)}` : "No expiry"),
     h("div", { class: "xs muted", style: "font-family:var(--font-mono)" }, cert.id),
-    h("div", { class: "row wrap" }, [Button({ label: "View", icon: "eye", size: "sm", onClick: () => openCertificate(cert) }), (status === "expiring" || status === "expired") && course?.certExpiryMonths ? Button({ label: "Renew", icon: "refresh", size: "sm", variant: "primary", onClick: () => onRenew?.(cert) }) : null]),
+    h("div", { class: "row wrap" }, [Button({ label: "View", icon: "eye", size: "sm", onClick: () => openCertificate(cert) }), Button({ label: "Download", icon: "download", size: "sm", onClick: () => { openCertificate(cert); setTimeout(() => window.print(), 300); } }), (status === "expiring" || status === "expired") && course?.certExpiryMonths ? Button({ label: "Renew", icon: "refresh", size: "sm", variant: "primary", onClick: () => onRenew?.(cert) }) : null]),
   ]);
 }
 
@@ -119,40 +122,82 @@ export function CertificatesPage(ctx) {
     const certs = certificatesFor(ctx.user.id);
     list.replaceChildren(certs.length
       ? h("div", { class: "grid grid-auto" }, certs.map((c) => certTile(c, { onRenew: (cert) => { renewCertificate(cert.id); toast("Certificate renewed for another term"); draw(); } })))
-      : Card(EmptyState({ icon: "award", title: "No certificates yet", description: "Complete a course to earn your first certificate.", action: Button({ label: "Explore courses", variant: "primary", href: "/explore" }) })));
+      : Card(EmptyState({ icon: "award", title: "No certificates yet", description: "Complete a course to earn your first certificate.", action: Button({ label: "Browse Courses", variant: "primary", href: "/catalog" }) })));
   };
   draw();
-  return { title: "Certificates", crumbs: [{ label: "Certificates" }], el: h("div", { class: "stack-lg" }, [PageHeader({ title: "Certificates", sub: "Proof of what you've achieved. Each has a verification ID anyone can check." }), list]) };
+  return { title: "My Certificates", crumbs: [{ label: "My Certificates" }], el: h("div", { class: "stack-lg" }, [PageHeader({ title: "My Certificates", sub: "Proof of what you've completed. View or download each one; its ID lets others verify it." }), list]) };
 }
 
+// Certificate Records (Courses → Certificate Records): every certificate the academy issued. Online the list comes from
+// the server (all learners, admin only); revocation is a controlled, audited decision with a reason (spec 8.1).
 export function CertificationsAdminPage() {
-  let tab = "all", q = "";
+  let tab = "all", q = "", rows = null, source = "local";
   const body = h("div");
-  const draw = () => {
-    const rows = allCertificates().filter((c) => tab === "all" || certStatus(c) === tab).sort((a, b) => b.issuedAt - a.issuedAt);
-    body.replaceChildren(rows.length ? h("div", { class: "card table-wrap" }, h("table", { class: "table" }, [
-      h("thead", {}, h("tr", {}, ["Learner", "Course", "Issued", "Expires", "Status", ""].map((t) => h("th", {}, t)))),
-      h("tbody", {}, rows.map((c) => {
+  const statsHost = h("div", { class: "grid grid-4" });
+  const ms = (t) => (t ? new Date(t).getTime() : null);
+  const fromServer = (c) => ({ id: c.certificateNumber, dbId: c.id, userId: c.userId, courseId: c.courseId, issuedAt: ms(c.issuedAt), expiresAt: ms(c.expiresAt), revoked: c.status === "REVOKED", recipientName: c.recipientName, courseTitle: c.courseTitle, instructorName: c.instructorName, issuer: c.issuer, issuerLogo: c.issuerLogo });
+
+  async function load() {
+    if (isBackendOnline()) {
+      try { rows = (await api.certificates(true)).map(fromServer); source = "server"; }
+      catch (err) { console.warn("[certificates] could not load all certificates:", err.message); rows = allCertificates(); source = "local"; }
+    } else rows = allCertificates();
+    draw();
+  }
+
+  function revoke(c, u) {
+    const reason = Textarea({ rows: 3, placeholder: "Why is this certificate being revoked?", "aria-label": "Reason for revoking" });
+    openModal({
+      title: "Revoke certificate", size: "sm",
+      content: h("div", { class: "stack" }, [h("p", { class: "small muted" }, `${u?.name || c.recipientName || "This learner"}'s certificate ${c.id} will stop verifying. The record is kept and the reason is written to the audit log.`), reason]),
+      footer: (close) => [Button({ label: "Cancel", onClick: close }), Button({ label: "Revoke", variant: "danger", onClick: async (e) => {
+        const text = reason.value.trim();
+        if (!text) { reason.setAttribute("aria-invalid", "true"); reason.focus(); return; }
+        const btn = e.currentTarget; btn.disabled = true;
+        try {
+          if (isBackendOnline()) { if (!c.dbId) throw new Error("This certificate isn't on the server yet."); await api.revokeCertificate(c.dbId, text); }
+          c.revoked = true;
+          const local = allCertificates().find((x) => x.id === c.id);
+          if (local) { local.revoked = true; save("certificates"); }
+          close(); toast("Certificate revoked"); draw();
+        } catch (err) { toast(err.message || "Couldn't revoke the certificate.", { type: "error" }); btn.disabled = false; }
+      } })],
+    });
+  }
+
+  function draw() {
+    if (!rows) { body.replaceChildren(LoadingState("Loading certificate records…")); return; }
+    const count = (s) => rows.filter((c) => certStatus(c) === s).length;
+    statsHost.replaceChildren(StatCard({ label: "Issued", value: rows.length, icon: "award" }), StatCard({ label: "Valid", value: count("valid"), icon: "check-circle", tone: "success" }), StatCard({ label: "Expiring soon", value: count("expiring"), icon: "clock", tone: "warning" }), StatCard({ label: "Expired / revoked", value: count("expired") + count("revoked"), icon: "alert", tone: "danger" }));
+    const needle = q.trim().toLowerCase();
+    const list = rows.filter((c) => (tab === "all" || certStatus(c) === tab) && (!needle || `${c.id} ${c.recipientName || userById(c.userId)?.name || ""} ${c.courseTitle || ""}`.toLowerCase().includes(needle))).sort((a, b) => b.issuedAt - a.issuedAt);
+    body.replaceChildren(list.length ? h("div", { class: "card table-wrap" }, h("table", { class: "table" }, [
+      h("thead", {}, h("tr", {}, ["Certificate", "Learner", "Course (at issue)", "Issued", "Expiry", "Status", ""].map((t) => h("th", {}, t)))),
+      h("tbody", {}, list.map((c) => {
         const u = userById(c.userId), s = certStatus(c);
-        return h("tr", {}, [
-          h("td", {}, h("div", { class: "row-sm" }, [Avatar(u, "sm"), h("div", {}, [h("div", { class: "strong" }, u?.name || c.recipientName), h("div", { class: "xs muted" }, u?.dept)])])),
-          h("td", {}, c.courseTitle || courseTitle(getCourse(c.courseId) || { title: "" })), h("td", {}, fmtDate(c.issuedAt)), h("td", {}, c.expiresAt ? fmtDate(c.expiresAt) : "—"), h("td", {}, StatusBadge(s)),
+        const title = c.courseTitle || (getCourse(c.courseId)?.title?.trim()) || "Course title not recorded";
+        return h("tr", { "data-cert-row": c.id }, [
+          h("td", { class: "xs", style: "font-family:var(--font-mono)" }, c.id),
+          h("td", {}, h("div", { class: "row-sm" }, [Avatar(u || { name: c.recipientName }, "sm"), h("div", {}, [h("div", { class: "strong" }, c.recipientName || u?.name || "Former member"), u?.dept && h("div", { class: "xs muted" }, u.dept)])])),
+          h("td", {}, title), h("td", {}, fmtDate(c.issuedAt)), h("td", {}, c.expiresAt ? fmtDate(c.expiresAt) : "No expiry"), h("td", {}, StatusBadge(s)),
           h("td", {}, h("div", { class: "row-sm", style: "justify-content:flex-end" }, [
             Button({ label: "View", size: "sm", variant: "ghost", onClick: () => openCertificate(c) }),
-            (s === "expiring" || s === "expired") && Button({ label: "Remind", size: "sm", onClick: () => toast(`Reminder sent to ${u?.name}`) }),
-            s !== "revoked" && Button({ icon: "x", size: "sm", variant: "ghost", title: "Revoke certificate", onClick: async () => { if (await confirmDialog({ title: "Revoke certificate?", message: `${u?.name}'s certificate will no longer verify.`, confirmLabel: "Revoke", danger: true })) { c.revoked = true; save("certificates"); draw(); } } }),
+            s !== "revoked" && Button({ label: "Revoke", size: "sm", variant: "ghost", attrs: { "data-cert-revoke": c.id }, onClick: () => revoke(c, u) }),
           ])),
         ]);
       })),
-    ])) : Card(EmptyState({ icon: "award", title: "No certificates in this view" })));
-  };
-  const all = allCertificates();
-  const count = (s) => all.filter((c) => certStatus(c) === s).length;
+    ])) : Card(EmptyState({ icon: "award", title: rows.length ? "No certificates match" : "No certificates issued yet", description: rows.length ? "Try another filter or search." : "Certificates are issued automatically when a learner completes a course that awards one." })));
+  }
+
+  load();
   draw();
-  return { title: "Certifications", crumbs: [{ label: "Certifications" }], el: h("div", { class: "stack-lg" }, [
-    PageHeader({ title: "Certifications", sub: "Track validity, expiry and renewals across the organisation." }),
-    h("div", { class: "grid grid-4" }, [StatCard({ label: "Issued", value: all.length, icon: "award" }), StatCard({ label: "Valid", value: count("valid"), icon: "check-circle", tone: "success" }), StatCard({ label: "Expiring soon", value: count("expiring"), icon: "clock", tone: "warning" }), StatCard({ label: "Expired", value: count("expired"), icon: "alert", tone: "danger" })]),
-    Tabs({ tabs: [{ id: "all", label: "All" }, { id: "valid", label: "Valid" }, { id: "expiring", label: "Expiring" }, { id: "expired", label: "Expired" }, { id: "revoked", label: "Revoked" }], active: tab, onChange: (t) => { tab = t; draw(); }, label: "Certificate status" }),
+  return { title: "Certificate Records", crumbs: [{ label: "Courses", href: "/courses" }, { label: "Certificate Records" }], el: h("div", { class: "stack-lg" }, [
+    PageHeader({ title: "Certificate Records", sub: "Every certificate your academy issued, with the course title as it was at issue. Expiry here is the certificate's validity — separate from how long a learner can access a course." }),
+    statsHost,
+    h("div", { class: "row-between wrap" }, [
+      Tabs({ tabs: [{ id: "all", label: "All" }, { id: "valid", label: "Valid" }, { id: "expiring", label: "Expiring" }, { id: "expired", label: "Expired" }, { id: "revoked", label: "Revoked" }], active: tab, onChange: (t) => { tab = t; draw(); }, label: "Certificate status" }),
+      h("div", { style: "width:min(300px,100%)" }, SearchInput({ placeholder: "Search learner, course or ID", onInput: (v) => { q = v; draw(); } })),
+    ]),
     body,
   ]) };
 }

@@ -1,68 +1,134 @@
-// Sign-in: e-mail + password against the backend, plus one-click demo workspaces (seeded demo accounts).
+// LMS Login (one WorkEasy360 account for Academy Admin, Instructor and Learner — spec §9.1) and the shared layout every
+// sign-in screen uses. On a desktop monitor the design (1672 × 941) is scaled to fit the window, and its two halves keep
+// the design's share of the width — the dark artwork panel and the light sign-in panel each run to the window edge, with
+// their content centred, so the gaps on the left and right stay even on any monitor shape. Phones get a stacked layout.
 import { h, mount } from "../lib/dom.js";
 import { icon as ico } from "../lib/icons.js";
-import { ProductLogo } from "../components/Brand.js";
-import { Avatar } from "../components/Badge.js";
-import { Button } from "../components/Button.js";
-import { Field, Input } from "../components/Form.js";
-import { login, DEMO_USER_BY_ROLE, DEMO_EMAIL_BY_ROLE, DEMO_PASSWORD, DEMO_ENABLED, loginReal } from "../lib/store.js";
+import { BRAND_IMAGES } from "../components/Brand.js";
+import { LoginStory, Lockup } from "../components/LoginArt.js";
+import { login, DEMO_USER_BY_ROLE, DEMO_EMAIL_BY_ROLE, DEMO_PASSWORD, DEMO_ENABLED, loginReal, setRemember } from "../lib/store.js";
 import { userById } from "../services/people.js";
 import { navigate } from "../router.js";
 
-const ROLES = [
-  { role: "learner", icon: "cap", title: "Learner", desc: "Continue courses, build skills, join the community.", perks: ["Personal dashboard", "Learning journeys", "Certificates"] },
-  { role: "instructor", icon: "layers", title: "Instructor", desc: "Create courses and assessments, coach learners.", perks: ["Visual course builder", "Guided creation", "Learner insights"] },
-  { role: "admin", icon: "settings", title: "Administrator", desc: "See the whole picture: people, skills, compliance.", perks: ["Org analytics", "Certifications", "Automation"] },
+const STAGE_W = 1672, STAGE_H = 941;
+// Horizontal spacing: the dark panel's widest element (the "One Login" banner, design x 40–965) and the card (615 wide,
+// at x 31 in its panel) each get the same gap on both sides — window edge, banner, split, card, window edge are evenly
+// spaced on any monitor shape.
+const BANNER_X = 40, BANNER_W = 925, CARD_X = 31, CARD_W = 615;
+const COMPACT_BELOW = 1000; // narrower windows (phones, small tablets) get the stacked layout
+
+/** Mounts the sign-in layout: artwork on the left, `card` (the form) on the right. */
+export function AuthShell(root, card, { login: isLogin = false, below = null } = {}) {
+  const cardEl = h("section", { class: ["auth-card", isLogin ? "is-login" : "is-form"], "aria-label": "Sign in" }, card);
+  const art = h("div", { class: "auth-art" }, LoginStory());
+  const dark = h("div", { class: "auth-dark" }, art);
+  const right = h("div", { class: "auth-right" }, [cardEl, below && h("div", { class: "auth-below" }, below)]);
+  const page = h("div", { class: "auth" }, [dark, right]);
+  mount(root, page);
+
+  const fit = () => {
+    if (!page.isConnected) { removeEventListener("resize", fit); return; }
+    const W = document.documentElement.clientWidth, H = window.innerHeight;
+    const compact = W < COMPACT_BELOW || W / H < 0.9;
+    page.classList.toggle("is-compact", compact);
+    if (compact) { art.style.transform = right.style.transform = dark.style.width = ""; return; }
+    // One scale for both halves, so the whole design fits the window; the spare width becomes four equal gaps.
+    const k = Math.min(W / STAGE_W, H / STAGE_H);
+    const gap = (W - (BANNER_W + CARD_W) * k) / 4, y = (H - STAGE_H * k) / 2;
+    const split = BANNER_W * k + 2 * gap;
+    dark.style.width = `${split}px`;
+    art.style.transform = `translate(${gap - BANNER_X * k}px, ${y}px) scale(${k})`;
+    right.style.transform = `translate(${split + gap - CARD_X * k}px, ${y}px) scale(${k})`;
+  };
+  addEventListener("resize", fit);
+  fit();
+  return page;
+}
+
+/** Header used by the other sign-in cards (create account, password reset, new academy). */
+export function AuthHead(title, sub) {
+  return [
+    h("div", { class: "ac-head-logo" }, Lockup({ src: BRAND_IMAGES.logo, markH: 49, textX: 67.2, textY: 1.8, textScale: 0.4488 })),
+    h("div", { class: "ac-pill" }, [ico("cap", 34), h("span", {}, "LMS")]),
+    h("h1", { class: "ac-title", id: "page-title", tabindex: "-1" }, title),
+    sub && h("p", { class: "ac-sub" }, sub),
+  ];
+}
+
+const TILES = [
+  { icon: "cap", title: "Build Courses", text: ["Create and share", "your knowledge"] },
+  { icon: "play", title: "Learn Anywhere", text: ["Access courses on", "web and mobile"] },
+  { icon: "group", title: "Join Community", text: ["Discuss, share and", "grow together"] },
 ];
+// Tile icons as drawn in the design (60 × 52 box, bold green strokes).
+const TILE_SVG = {
+  cap: '<path d="M30 6 4 18l26 12 26-12Z"/><path d="M14 23.2v11.3c0 3.8 7.2 7.6 16 7.6s16-3.8 16-7.6V23.2"/><path d="M55.6 18.4v12.4"/><circle cx="55.6" cy="33.8" r="2.4" fill="currentColor"/>',
+  play: '<rect x="12" y="6" width="36" height="25" rx="3"/><path d="M26.5 13v11l9.4-5.5Z" fill="currentColor" stroke-width="1.6"/><path d="M5.5 37.5h49a2.5 2.5 0 0 1-2.5 3.5H8a2.5 2.5 0 0 1-2.5-3.5Z"/><path d="M12 31.4v5.8M48 31.4v5.8"/>',
+  group: '<circle cx="30" cy="12" r="7"/><path d="M17.6 44v-3.4c0-7.4 5.5-12.3 12.4-12.3s12.4 4.9 12.4 12.3V44Z"/><path d="M13.5 22.6a5 5 0 1 1 6-7.6"/><path d="M5.5 41.5v-2.4c0-5.2 3.4-8.6 7.6-9.2"/><path d="M46.5 22.6a5 5 0 1 0-6-7.6"/><path d="M54.5 41.5v-2.4c0-5.2-3.4-8.6-7.6-9.2"/>',
+};
+const tileSvg = (name) => `<svg viewBox="0 0 60 48" width="60" height="48" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${TILE_SVG[name]}</svg>`;
 
 export function LoginPage(root) {
-  const cards = ROLES.map((r) => {
-    const user = userById(DEMO_USER_BY_ROLE[r.role]);
-    const go = async () => {
-      // Real backend login when it's reachable (same seeded user id both sides); falls back to the local-only
-      // demo session if the backend isn't running, so the app never gets stuck on this screen.
-      try { await loginReal(DEMO_EMAIL_BY_ROLE[r.role], DEMO_PASSWORD); }
-      catch (err) { console.warn("[login] backend unavailable, continuing in local-only demo mode:", err.message); login(user.id); }
-      navigate("/");
-    };
-    return h("button", { class: "card card-hover role-card", type: "button", onclick: go, "data-role": r.role }, [
-      h("div", { class: "row" }, [h("span", { class: "icon-tile" }, ico(r.icon, 22)), h("div", { style: "text-align:left" }, [h("h3", {}, r.title), h("div", { class: "xs muted" }, `Sign in as ${user.name}`)]), h("span", { class: "grow" }), Avatar(user)]),
-      h("p", { class: "muted small", style: "text-align:left;margin:12px 0" }, r.desc),
-      h("ul", { class: "stack-sm small", style: "text-align:left" }, r.perks.map((p) => h("li", { class: "row-sm" }, [ico("check", 16), p]))),
-      h("div", { class: "row-sm strong small", style: "margin-top:16px;color:var(--c-primary-ink)" }, ["Continue", ico("arrow-right", 16)]),
-    ]);
-  });
+  const email = h("input", { class: "ac-input", type: "email", autocomplete: "username", placeholder: "Enter your email", required: true, id: "login-email", "data-login-email": "" });
+  const password = h("input", { class: "ac-input", type: "password", autocomplete: "current-password", placeholder: "Enter your password", required: true, id: "login-password", "data-login-password": "" });
+  const eye = h("button", { class: "ac-eye", type: "button", "aria-label": "Show password", "aria-pressed": "false", onclick: () => {
+    const show = password.type === "password";
+    password.type = show ? "text" : "password";
+    eye.setAttribute("aria-pressed", String(show));
+    eye.setAttribute("aria-label", show ? "Hide password" : "Show password");
+    eye.replaceChildren(ico(show ? "eye-off" : "eye", 30));
+  } }, ico("eye", 30));
+  const remember = h("input", { type: "checkbox", class: "ac-check", id: "login-remember", "data-login-remember": "" });
+  const error = h("div", { class: "ac-error", role: "alert", hidden: true, "data-login-error": "" });
+  const sub = h("p", { class: "ac-sub ac-el", style: "--x:0;--y:199px;--w:615px" }, ["Access your learning workspace,", h("br"), "courses and community."]);
+  const submit = h("button", { class: "ac-primary ac-el", type: "submit", style: "--x:30px;--y:504px;--w:555px;--h:58px", "data-login-submit": "" }, [ico("login", 34), h("span", {}, "Log In to LMS")]);
 
-  // Account sign-in (people created under Admin → People, or any non-demo deployment).
-  const email = Input({ type: "email", autocomplete: "username", placeholder: "name@company.com", required: true, "data-login-email": "" });
-  const password = Input({ type: "password", autocomplete: "current-password", placeholder: "Password", required: true, "data-login-password": "" });
-  const error = h("div", { class: "hint", role: "alert", style: "color:var(--c-danger)", hidden: true, "data-login-error": "" });
-  const submit = Button({ label: "Sign in", variant: "primary", attrs: { type: "submit", "data-login-submit": "" } });
-  const form = h("form", { class: "card card-pad stack", style: "max-width:420px;margin:0 auto 32px;text-align:left", "aria-label": "Sign in", novalidate: true, onsubmit: async (e) => {
+  const showError = (msg) => { error.textContent = msg; error.hidden = false; sub.hidden = true; };
+  const form = h("form", { class: "ac-form", "aria-label": "LMS Login", novalidate: true, onsubmit: async (e) => {
     e.preventDefault();
-    error.hidden = true;
-    if (!/^\S+@\S+\.\S+$/.test(email.value.trim()) || !password.value) { error.textContent = "Enter your e-mail address and password."; error.hidden = false; return; }
+    error.hidden = true; sub.hidden = false;
+    if (!/^\S+@\S+\.\S+$/.test(email.value.trim()) || !password.value) return showError("Enter your email address and password.");
     submit.disabled = true;
-    try { await loginReal(email.value.trim(), password.value); password.value = ""; navigate("/"); }
-    catch (err) { error.textContent = err.status === 401 ? "That e-mail and password don't match an active account." : err.message || "Sign-in is unavailable right now."; error.hidden = false; }
+    try { setRemember(remember.checked); await loginReal(email.value.trim(), password.value); password.value = ""; navigate("/"); }
+    catch (err) { showError(err.status === 401 ? "That email and password don't match an active account." : err.status === 429 ? err.message : err.message || "Sign-in is unavailable right now."); }
     finally { submit.disabled = false; }
   } }, [
-    h("h2", { style: "font-size:18px" }, "Sign in"),
-    Field({ label: "E-mail", control: email }), Field({ label: "Password", control: password }), error, submit,
-    h("p", { class: "small muted center", style: "margin:4px 0 0" }, [h("a", { href: "#/forgot", "data-login-forgot": "" }, "Forgot password?"), " · Don't have an account? ", h("a", { href: "#/signup", "data-login-signup": "" }, "Create Account")]),
-    h("p", { class: "small muted center", style: "margin:2px 0 0" }, ["New company? ", h("a", { href: "#/signup-org", "data-login-org-signup": "" }, "Start your organisation")]),
+    h("label", { class: "ac-label ac-el", for: "login-email", style: "--x:32px;--y:273.2px" }, "Email Address"),
+    h("div", { class: "ac-field ac-el", style: "--x:31px;--y:302px;--w:554px;--h:48px" }, [h("span", { class: "ac-ico ac-ico-mail" }, ico("mail", 30)), email]),
+    h("label", { class: "ac-label ac-el", for: "login-password", style: "--x:32px;--y:363.2px" }, "Password"),
+    h("div", { class: "ac-field ac-el", style: "--x:31px;--y:392px;--w:554px;--h:46px" }, [h("span", { class: "ac-ico ac-ico-lock" }, ico("lock", 27)), password, eye]),
+    h("div", { class: "ac-row ac-el", style: "--x:34px;--y:455px;--w:550px;--h:25px" }, [
+      h("label", { class: "ac-remember", for: "login-remember" }, [remember, h("span", {}, "Remember me")]),
+      h("a", { class: "ac-forgot", href: "#/forgot", "data-login-forgot": "" }, "Forgot Password?"),
+    ]),
+    submit,
+    h("div", { class: "ac-or ac-el", style: "--x:31px;--y:579px;--w:554px;--h:36px", "aria-hidden": "true" }, h("span", {}, "OR")),
+    h("a", { class: "ac-secondary ac-el", href: "#/signup", style: "--x:30px;--y:630px;--w:555px;--h:51px", "data-login-signup": "" }, [ico("user-plus", 34), h("span", {}, "Create LMS Account")]),
   ]);
 
-  mount(root, h("div", { class: "login login-auth" }, [
-    h("div", { class: "login-inner" }, [
-      h("div", { class: "login-brand" }, ProductLogo({ tone: "dark", size: "lg" })),
-      h("h1", { class: "center", id: "page-title", tabindex: "-1" }, "What should you do next?"),
-      h("p", { class: "muted center", style: "margin:10px auto 24px;max-width:520px" }, DEMO_ENABLED ? "A learning platform that guides you. Sign in with your account, or explore a demo workspace." : "A learning platform that guides you. Sign in with your account."),
-      form,
-      // Demo workspaces only where demo mode is on (local development, tests) — never on a production deployment.
-      DEMO_ENABLED && h("p", { class: "eyebrow center", style: "margin-bottom:12px" }, "Demo workspaces"),
-      DEMO_ENABLED && h("div", { class: "grid grid-3 login-grid", "data-demo-workspaces": "" }, cards),
-      DEMO_ENABLED && h("p", { class: "xs muted center", style: "margin-top:24px" }, "Demo workspaces use the seeded demo accounts; they are unavailable where demo data is not installed."),
-    ]),
-  ]));
+  const card = [
+    h("div", { class: "ac-el ac-logo", style: "--x:139px;--y:20px" }, Lockup({ src: BRAND_IMAGES.logo, markH: 49, textX: 67.2, textY: 1.8, textScale: 0.4488 })),
+    h("div", { class: "ac-pill ac-el", style: "--x:220px;--y:85px;--w:174px;--h:48px" }, [ico("cap", 50), h("span", {}, "LMS")]),
+    h("h1", { class: "ac-title ac-el", id: "page-title", tabindex: "-1", style: "--x:0;--y:144.2px;--w:615px" }, "LMS Login"),
+    sub, error,
+    form,
+    h("div", { class: "ac-tiles ac-el", style: "--x:16px;--y:708px;--w:586px;--h:144px" }, TILES.map((t) => h("div", { class: "ac-tile" }, [
+      h("span", { class: "ac-tile-ico", html: tileSvg(t.icon) }),
+      h("strong", {}, t.title), h("span", {}, [t.text[0], h("br"), t.text[1]]),
+    ]))),
+  ];
+
+  const demo = DEMO_ENABLED && h("div", { class: "auth-demo", "data-demo-workspaces": "" }, [
+    h("span", {}, "Demo workspaces:"),
+    ...["learner", "instructor", "admin"].map((role) => {
+      const user = userById(DEMO_USER_BY_ROLE[role]);
+      return h("button", { class: "auth-demo-btn", type: "button", "data-role": role, title: user?.name || "", onclick: async () => {
+        try { await loginReal(DEMO_EMAIL_BY_ROLE[role], DEMO_PASSWORD); }
+        catch (err) { console.warn("[login] backend unavailable, continuing in local-only demo mode:", err.message); login(user.id); }
+        navigate("/");
+      } }, role[0].toUpperCase() + role.slice(1));
+    }),
+  ]);
+
+  AuthShell(root, card, { login: true, below: demo });
 }

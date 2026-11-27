@@ -42,7 +42,7 @@ function Metric({ id, label, value, format, icon = "chart", tone = "", foot }) {
 
 export function AnalyticsPage(ctx) {
   const admin = ctx.user.role === "admin";
-  const state = { range: "30d", from: "", to: "", courseId: "", status: "", tab: "overview" };
+  const state = { range: "30d", from: "", to: "", courseId: ctx.query.course || "", status: "", tab: "overview" };
   const scopedCourses = () => listCourses().filter((c) => admin || can(ctx.user, "course.edit", c));
   const filters = () => ({ ...(state.range === "custom" ? { from: state.from, to: state.to } : rangeFor(state.range)), courseId: state.courseId, status: state.status });
 
@@ -100,7 +100,7 @@ export function AnalyticsPage(ctx) {
     const metrics = h("div", { class: "metric-grid", "data-guide-target": "analytics.metrics", "data-analytics-scope": o.scope }, [
       Metric({ id: "learners", label: admin ? "Learners" : "Enrolled learners", value: admin ? o.totalLearners : o.enrolledLearners, icon: "users", foot: `${o.activeLearners} active in period` }),
       Metric({ id: "enrollments", label: "Enrolments", value: o.enrollments, icon: "book", foot: `${o.enrolledLearners} distinct learners` }),
-      Metric({ id: "completionRate", label: "Completion rate", value: o.completionRate, format: pctFmt, icon: "check-circle", tone: "success", foot: `${o.completions} completions` }),
+      Metric({ id: "completionRate", label: "Completion rate", value: o.completionRate, format: o.enrollments ? pctFmt : () => "—", icon: "check-circle", tone: "success", foot: o.enrollments ? `${o.completions} of ${o.enrollments} enrolments in the period` : "No enrolments in the period" }),
       Metric({ id: "avgProgress", label: "Avg. progress", value: o.avgProgress, format: pctFmt, icon: "chart", foot: `${o.lessonCompletionRate}% of lessons completed` }),
       Metric({ id: "quizPassRate", label: "Quiz pass rate", value: o.quizPassRate, format: pctFmt, icon: "clipboard", tone: "teal", foot: `${o.quizAttempts} attempts · avg ${o.avgQuizScore}%` }),
       Metric({ id: "certificates", label: "Certificates", value: o.certificatesIssued, icon: "award", tone: "warning", foot: `${o.certificatesExpiring} expiring · ${o.certificatesExpired} expired` }),
@@ -143,7 +143,7 @@ export function AnalyticsPage(ctx) {
       return h("button", { class: "card card-hover card-pad-sm stack-sm", type: "button", style: "text-align:left;font:inherit;color:inherit;cursor:pointer", "data-analytics-course": c.courseId, "aria-pressed": String(openCourse === c.courseId), onclick: () => { grid.querySelectorAll("[data-analytics-course]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.analyticsCourse === c.courseId))); showCourse(c.courseId); } }, [
         h("div", { class: "row-sm" }, [local && Cover(local, 36, 18), h("div", { class: "grow" }, [h("div", { class: "strong small truncate" }, c.title), h("div", { class: "xs muted" }, `${c.enrolled} enrolled · ${c.completed} completed`)]), Badge(c.status.toLowerCase().replace("_", " "), c.status === "PUBLISHED" ? "success" : "")]),
         MeterRow("Avg. progress", c.avgProgress, { tone: "" }),
-        h("div", { class: "row wrap xs muted", style: "gap:10px" }, [`Completion ${c.completionRate}%`, `Quiz pass ${c.quizAttempts ? c.quizPassRate + "%" : "—"}`, `Assignments ${c.assignmentsSubmitted}`, `Certified ${c.certified}`]),
+        h("div", { class: "row wrap xs muted", style: "gap:10px" }, [c.enrolled ? `Completion ${c.completionRate}%` : "No enrolments", `Quiz pass ${c.quizAttempts ? c.quizPassRate + "%" : "—"}`, `Assignments ${c.assignmentsSubmitted}`, `Certified ${c.certified}`]),
       ]);
     }));
     if (openCourse && rows.some((r) => r.courseId === openCourse)) showCourse(openCourse);
@@ -157,7 +157,7 @@ export function AnalyticsPage(ctx) {
       h("div", { class: "metric-grid" }, [
         Metric({ id: "course-enrolled", label: "Enrolled", value: c.enrolled, icon: "users" }),
         Metric({ id: "course-inprogress", label: "In progress", value: c.inProgress, icon: "play" }),
-        Metric({ id: "course-completed", label: "Completed", value: c.completed, icon: "check-circle", tone: "success", foot: `${c.completionRate}% completion` }),
+        Metric({ id: "course-completed", label: "Completed", value: c.completed, icon: "check-circle", tone: "success", foot: c.enrolled ? `${c.completionRate}% completion` : "No enrolments" }),
         Metric({ id: "course-quiz", label: "Quiz pass rate", value: c.quizPassRate, format: pctFmt, icon: "clipboard", tone: "teal", foot: `${c.quizAttempts} attempts · avg ${c.avgQuizScore}%` }),
         Metric({ id: "course-assignments", label: "Assignments", value: c.assignmentsSubmitted, icon: "edit", foot: `${c.assignmentsReviewed} reviewed (${c.assignmentCompletionRate}%)` }),
         Metric({ id: "course-certified", label: "Certified", value: c.certified, icon: "award", tone: "warning" }),
@@ -278,11 +278,11 @@ export function AnalyticsPage(ctx) {
   }
   tabsEl = makeTabs();
   root.append(
-    PageHeader({ title: "Analytics", sub: admin ? "Organisation-wide learning outcomes, computed from real learner activity." : "How learners are doing in the courses you manage.", actions: [GuideButton("understand-analytics")] }),
+    PageHeader({ title: admin ? "Reports" : "Course Results", sub: admin ? "Course progress and learner results across your academy, from real learner activity. Exports follow your data permissions." : "How learners are doing in the courses you teach.", actions: [GuideButton("understand-analytics")] }),
     filterBar, tabsEl, body,
   );
   const offSession = bus.on("session", () => root.isConnected && draw());
   const offSync = bus.on("sync:learning", () => root.isConnected && draw()); // live: a learner finished something somewhere
   draw();
-  return { title: "Analytics", crumbs: [{ label: "Analytics" }], el: root, destroy: () => { token++; offSession(); offSync(); } };
+  return { title: admin ? "Reports" : "Course Results", crumbs: [{ label: admin ? "Reports" : "Course Results" }], el: root, destroy: () => { token++; offSession(); offSync(); } };
 }

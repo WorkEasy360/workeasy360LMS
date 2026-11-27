@@ -1,32 +1,25 @@
 // Forgot-password (request a reset link) and reset (set a new password from a link). Both are public pages in the
 // sign-in style. Self-service needs the server to have e-mail configured; without it the page points at the
 // administrator, who can hand over a reset link from People.
-import { h, mount } from "../lib/dom.js";
+import { h } from "../lib/dom.js";
 import { icon as ico } from "../lib/icons.js";
 import { Button } from "../components/Button.js";
 import { Field, Input } from "../components/Form.js";
 import { api } from "../services/api.js";
 import { registerSession } from "../lib/store.js";
 import { navigate } from "../router.js";
-import { ProductLogo } from "../components/Brand.js";
+import { AuthShell, AuthHead } from "./Login.js";
 
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/;
 const strong = (p) => p.length >= 8 && /[A-Za-z]/.test(p) && /\d/.test(p);
 
-const page = (root, heading, sub, body) => mount(root, h("div", { class: "login login-auth" }, [
-  h("div", { class: "login-inner" }, [
-    h("div", { class: "login-brand" }, ProductLogo({ tone: "dark", size: "lg" })),
-    h("h1", { class: "center", id: "page-title", tabindex: "-1" }, heading),
-    h("p", { class: "muted center", style: "margin:10px auto 24px;max-width:520px" }, sub),
-    body,
-  ]),
-]));
+const page = (root, heading, sub, body) => AuthShell(root, [...AuthHead(heading, sub), body]);
 
 export function ForgotPage(root) {
   const email = Input({ type: "email", autocomplete: "username", placeholder: "name@company.com", required: true, "data-forgot-email": "" });
   const error = h("div", { class: "hint", role: "alert", style: "color:var(--c-danger)", hidden: true, "data-forgot-error": "" });
   const submit = Button({ label: "Send reset link", variant: "primary", attrs: { type: "submit", "data-forgot-submit": "" } });
-  const form = h("form", { class: "card card-pad stack", style: "max-width:440px;margin:0 auto;text-align:left", "aria-label": "Reset your password", novalidate: true, onsubmit: async (e) => {
+  const form = h("form", { class: "auth-form stack", "aria-label": "Reset your password", novalidate: true, onsubmit: async (e) => {
     e.preventDefault(); error.hidden = true;
     const m = email.value.trim();
     if (!EMAIL.test(m)) { error.textContent = "Enter the e-mail address you sign in with."; error.hidden = false; return; }
@@ -60,7 +53,7 @@ export function ResetPage(root, token) {
   const error = h("div", { class: "hint", role: "alert", style: "color:var(--c-danger)", hidden: true, "data-reset-error": "" });
   const submit = Button({ label: "Set new password", variant: "primary", attrs: { type: "submit", "data-reset-submit": "" } });
   const fail = (msg) => { error.textContent = msg; error.hidden = false; };
-  const form = h("form", { class: "card card-pad stack", style: "max-width:440px;margin:0 auto;text-align:left", "aria-label": "Choose a new password", novalidate: true, onsubmit: async (e) => {
+  const form = h("form", { class: "auth-form stack", "aria-label": "Choose a new password", novalidate: true, onsubmit: async (e) => {
     e.preventDefault(); error.hidden = true;
     if (!strong(password.value)) return fail("Use a password of at least 8 characters with at least one letter and one number.");
     if (password.value !== confirm.value) return fail("The two passwords don't match.");

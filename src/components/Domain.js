@@ -5,9 +5,14 @@ import { coverStyle, courseTitle, lessonsOf, courseMinutes, LESSON_TYPES } from 
 import { priceLabel, priceTone } from "../services/pricing.js";
 import { Badge, StatusBadge } from "./Badge.js";
 import { Progress, MeterRow } from "./Progress.js";
+import { coverArt } from "./CoverArt.js";
 
-export const Cover = (course, height = 132, iconSize = 44) =>
-  h("div", { class: "cover", style: `${coverStyle(course.cover)};height:${height}px`, "aria-hidden": "true" }, ico(course.cover?.icon || "book", iconSize));
+// Course picture: an uploaded image when the course has one, otherwise an illustrated scene (see CoverArt.js).
+export const Cover = (course, height = 132) => {
+  const img = course.cover?.image;
+  return h("div", { class: "cover cover-pic", style: `height:${height}px`, "aria-hidden": "true", html: img ? "" : coverArt(course.cover) },
+    img ? h("img", { src: img, alt: "", loading: "lazy" }) : null);
+};
 
 // CourseCard({course, href, progress, footer, badge})
 export function CourseCard({ course, href, progress, reason, badge }) {

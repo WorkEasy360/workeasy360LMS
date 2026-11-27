@@ -1,4 +1,4 @@
-// Admin pages: People, Automation, Integrations (platform status), Settings.
+// Academy Admin pages: People (learners, instructors, teams, enrolments) and Settings (development note §2.1 / §5 / §6).
 import { h, timeAgo } from "../lib/dom.js";
 import { bus } from "../lib/events.js";
 import { icon as ico } from "../lib/icons.js";
@@ -8,6 +8,10 @@ import { Badge, Avatar } from "../components/Badge.js";
 import { Progress } from "../components/Progress.js";
 import { EmptyState, LoadingState, ErrorState } from "../components/States.js";
 import { Field, Input, Select, SearchInput, Switch } from "../components/Form.js";
+import { Tabs } from "../components/Tabs.js";
+import { listCourses, courseTitle } from "../services/courses.js";
+import { assign } from "../services/enrollments.js";
+import { getEnrollment } from "../services/learning.js";
 import { openModal, toast, confirmDialog } from "../components/Overlay.js";
 import { resetAll, logout, isBackendOnline } from "../lib/store.js";
 import { users, settings, updateSettings, createUser, updateUser, deleteUser, requestPasswordReset, automationRules } from "../services/people.js";
@@ -19,9 +23,10 @@ const ROLE_OPTIONS = [{ value: "learner", label: "Learner" }, { value: "instruct
 const roleBadge = (role) => Badge(role[0].toUpperCase() + role.slice(1), role === "admin" ? "danger" : role === "instructor" ? "info" : "");
 
 export function PeoplePage(ctx) {
-  let q = "", role = "all";
+  let q = "", role = ["learner", "instructor", "admin"].includes(ctx.query.role) ? ctx.query.role : "all", view = ctx.query.view === "teams" ? "teams" : "people";
   const body = h("div");
   const draw = () => {
+    if (view === "teams") return drawTeams();
     const rows = users().filter((u) => (role === "all" || u.role === role) && (!q || `${u.name} ${u.dept} ${u.title} ${u.email || ""}`.toLowerCase().includes(q.toLowerCase())));
     body.replaceChildren(rows.length ? h("div", { class: "card table-wrap" }, h("table", { class: "table" }, [
       h("thead", {}, h("tr", {}, ["Person", "Role", "Team", "Courses", "Avg. progress", "Last active", ""].map((t) => h("th", {}, t)))),
@@ -42,13 +47,13 @@ export function PeoplePage(ctx) {
   draw();
   bus.on("data:users", () => body.isConnected && draw()); // backend hydration after sign-in lands here
 
-  const invite = () => {
+  const invite = (preset = "learner") => {
     const name = Input({ placeholder: "Full name", "data-people-name": "" }), email = Input({ type: "email", placeholder: "name@company.com", "data-people-email": "" });
-    const roleSel = Select({ options: ROLE_OPTIONS, value: "learner", attrs: { "data-people-role": "" } });
+    const roleSel = Select({ options: ROLE_OPTIONS, value: ROLE_OPTIONS.some((o) => o.value === preset) ? preset : "learner", attrs: { "data-people-role": "" } });
     const title = Input({ placeholder: "Job title (optional)" }), dept = Input({ placeholder: "Team (optional)" });
     const err = h("div", { class: "hint", role: "alert", style: "color:var(--c-danger)", hidden: true });
     const online = isBackendOnline();
-    openModal({ title: "Add a person", size: "sm",
+    openModal({ title: preset === "instructor" ? "Add an instructor" : "Invite a person", size: "sm",
       content: h("div", { class: "stack" }, [Field({ label: "Name", control: name }), Field({ label: "Email", control: email }), Field({ label: "Role", control: roleSel }), h("div", { class: "row" }, [h("div", { class: "grow" }, Field({ label: "Title", control: title })), h("div", { class: "grow" }, Field({ label: "Team", control: dept }))]), err,
         h("p", { class: "xs muted" }, online ? "The account is created on the server with a temporary password, shown once for you to pass on. No e-mail is sent." : "The backend is not connected: the person is only added to this browser's demo data.")]),
       footer: (close) => [Button({ label: "Cancel", onClick: close }), Button({ label: "Add person", variant: "primary", attrs: { "data-people-submit": "" }, onClick: async (e) => {
@@ -107,49 +112,54 @@ export function PeoplePage(ctx) {
     if (self) roleSel.disabled = true;
   };
 
+  // ---------- Teams (spec 5.1): learning-assignment groups built from each person's team. They grant no other product access. ----------
+  function teamsOf() {
+    const m = new Map();
+    users().filter((u) => u.role === "learner" && (u.status || "ACTIVE") !== "INACTIVE").forEach((u) => { const t = (u.dept || "").trim() || "No team"; (m.get(t) || m.set(t, []).get(t)).push(u); });
+    return [...m.entries()].map(([name, members]) => ({ name, members })).sort((a, b) => a.name.localeCompare(b.name));
+  }
+  function drawTeams() {
+    const teams = teamsOf().filter((t) => !q || t.name.toLowerCase().includes(q.toLowerCase()));
+    body.replaceChildren(teams.length ? h("div", { class: "card table-wrap" }, h("table", { class: "table" }, [
+      h("thead", {}, h("tr", {}, ["Team", "Learners", "Enrolments", "Avg. progress", ""].map((t) => h("th", {}, t)))),
+      h("tbody", {}, teams.map((t) => {
+        const es = t.members.flatMap((u) => enrollmentsFor(u.id).map((e) => ({ u, e })));
+        const avg = es.length ? Math.round(es.reduce((n, x) => n + courseProgress(x.u.id, x.e.courseId).pct, 0) / es.length) : null;
+        return h("tr", { "data-team": t.name }, [
+          h("td", {}, h("strong", {}, t.name)), h("td", {}, String(t.members.length)), h("td", {}, String(es.length)),
+          h("td", { style: "min-width:130px" }, avg == null ? h("span", { class: "muted small" }, "—") : h("div", { class: "row-sm" }, [h("div", { style: "flex:1" }, Progress(avg, { size: "sm" })), h("span", { class: "xs strong" }, `${avg}%`)])),
+          h("td", {}, Button({ label: "Assign course", icon: "plus", size: "sm", attrs: { "data-team-assign": t.name }, onClick: () => assignTeam(t) })),
+        ]);
+      })),
+    ])) : Card(EmptyState({ icon: "users", title: "No teams yet", description: "Set a team on each person (Edit → Team) to assign courses to a whole team at once." })));
+  }
+  function assignTeam(t) {
+    const courses = listCourses({ status: "published" });
+    const course = Select({ options: courses.length ? courses.map((c) => ({ value: c.id, label: courseTitle(c) })) : [{ value: "", label: "No published courses" }], attrs: { "aria-label": "Course" } });
+    const due = Input({ type: "date", "aria-label": "Due date (optional)" });
+    const note = h("p", { class: "small muted" });
+    const paintNote = () => { const already = t.members.filter((u) => getEnrollment(u.id, course.value)).length; note.textContent = `${t.members.length - already} of ${t.members.length} learners will be enrolled. ${already ? `${already} already enrolled keep their existing enrolment and progress.` : ""} People who join the team later are not enrolled automatically.`; };
+    course.addEventListener("change", paintNote); paintNote();
+    openModal({ title: `Assign a course to ${t.name}`, size: "sm",
+      content: h("div", { class: "stack" }, [Field({ label: "Course", control: course }), Field({ label: "Due date (optional)", control: due }), note]),
+      footer: (close) => [Button({ label: "Cancel", onClick: close }), Button({ label: "Assign", variant: "primary", disabled: !courses.length, onClick: () => {
+        const dueAt = due.value ? new Date(due.value).getTime() : null;
+        let added = 0;
+        t.members.forEach((u) => { if (!getEnrollment(u.id, course.value)) added++; assign(u.id, course.value, { dueAt }); });
+        close(); toast(`${added} learner${added === 1 ? "" : "s"} enrolled`); draw();
+      } })] });
+  }
+
+  if (ctx.query.invite) setTimeout(() => invite(ctx.query.invite), 50);
+  const viewTabs = Tabs({ tabs: [{ id: "people", label: "Learners & Instructors" }, { id: "teams", label: "Teams" }], active: view, onChange: (v) => { view = v; roleSel.hidden = v === "teams"; draw(); }, label: "People view" });
+  const roleSel = Select({ options: [{ value: "all", label: "All roles" }, ...ROLE_OPTIONS.map((o) => ({ value: o.value, label: o.label + "s" }))], value: role, onChange: (v) => { role = v; draw(); }, attrs: { "aria-label": "Role filter", style: "width:auto" } });
+  roleSel.hidden = view === "teams";
   return { title: "People", crumbs: [{ label: "People" }], el: h("div", { class: "stack-lg" }, [
-    PageHeader({ title: "People", sub: `${users().length} people across your organisation.`, actions: [Button({ label: "Add person", icon: "plus", variant: "primary", attrs: { "data-people-add": "" }, onClick: invite })] }),
-    h("div", { class: "row-between wrap" }, [h("div", { style: "width:min(320px,100%)" }, SearchInput({ placeholder: "Search people", onInput: (v) => { q = v; draw(); } })), Select({ options: [{ value: "all", label: "All roles" }, ...ROLE_OPTIONS.map((o) => ({ value: o.value, label: o.label + "s" }))], value: role, onChange: (v) => { role = v; draw(); }, attrs: { "aria-label": "Role filter", style: "width:auto" } })]),
+    PageHeader({ title: "People", sub: "Learners, instructors and teams in your academy, with their enrolments and progress.", actions: [Button({ label: "Add Instructor", icon: "user-plus", onClick: () => invite("instructor") }), Button({ label: "Invite Learner", icon: "plus", variant: "primary", attrs: { "data-people-add": "" }, onClick: () => invite("learner") })] }),
+    viewTabs,
+    h("div", { class: "row-between wrap" }, [h("div", { style: "width:min(320px,100%)" }, SearchInput({ placeholder: "Search people or teams", onInput: (v) => { q = v; draw(); } })), roleSel]),
     body,
   ]) };
-}
-
-export function AutomationPage() {
-  const list = h("div");
-  const draw = () => list.replaceChildren(Card(automationRules().map((r) => h("div", { class: "list-row", "data-automation-rule": r.key }, [
-    h("span", { class: "icon-tile" }, ico("workflow", 20)),
-    h("div", { class: "grow" }, [h("div", { class: "strong" }, r.name), h("div", { class: "small muted" }, `When: ${r.when} → ${r.then}`)]),
-    Switch({ checked: r.enabled, label: `${r.name} enabled`, onChange: (v) => { updateSettings({ automation: { ...(settings().automation || {}), [r.key]: v } }); toast(`${r.name}: ${v ? "on" : "off"}`, { type: "info", duration: 1600 }); draw(); } }),
-  ])), { pad: false, cls: "list-card" }));
-  draw();
-  return { title: "Automation", crumbs: [{ label: "Automation" }], el: h("div", { class: "stack-lg" }, [
-    PageHeader({ title: "Automation", sub: "Rules that keep learning on track without manual work." }),
-    h("div", { class: "callout" }, [ico("workflow", 18), h("div", {}, [h("strong", {}, "How rules run. "), "Event rules fire on the server as things happen (an enrolment, a review, a reply, a completion). Reminder rules are evaluated when a person signs in and never repeat within their window. All notifications are in-app; no e-mail is sent."])]),
-    list,
-  ]) };
-}
-
-export function IntegrationsPage() {
-  const body = h("div", { class: "stack-lg" });
-  const kv = (rows) => h("div", { class: "stack-sm small" }, rows.filter(Boolean).map(([k, v]) => h("div", { class: "row-between", style: "gap:12px;align-items:flex-start" }, [h("span", { class: "muted nowrap" }, k), h("strong", { style: "text-align:right;overflow-wrap:anywhere;min-width:0" }, String(v))])));
-  const draw = async () => {
-    if (!isBackendOnline()) { body.replaceChildren(Card(EmptyState({ icon: "plug", title: "Backend not connected", description: "Sign in against the backend to see what this deployment is connected to." }))); return; }
-    body.replaceChildren(LoadingState("Checking platform status…"));
-    try {
-      const [s, ai] = await Promise.all([api.systemStatus(), api.aiStatus().catch(() => null)]);
-      const aiState = !s.ai.enabled ? Badge("Mock provider", "", "info") : s.ai.configured ? Badge("Connected", "success", "check") : Badge("Not configured", "danger", "alert");
-      body.replaceChildren(
-        h("div", { class: "grid grid-auto", "data-system-status": s.profile }, [
-          h("div", { class: "card card-pad stack-sm" }, [h("div", { class: "row-between" }, [h("span", { class: "icon-tile" }, ico("layers", 20)), s.database.connected ? Badge("Connected", "success", "check") : Badge("Unavailable", "danger", "alert")]), h("h3", {}, "Database"), kv([["Engine", `${s.database.product} ${s.database.version || ""}`], ["Schema version", s.database.schemaVersion ? `V${s.database.schemaVersion} · ${s.database.lastMigration}` : "—"], ["Profile", s.profile]])]),
-          h("div", { class: "card card-pad stack-sm" }, [h("div", { class: "row-between" }, [h("span", { class: "icon-tile" }, ico("video", 20)), Badge("Local files", "", null)]), h("h3", {}, "Video storage"), kv([["Kind", s.storage.kind], ["Root", s.storage.root], ["Videos stored", s.storage.videos]]), h("p", { class: "xs muted" }, "Streams are served by the backend with a permission check; the root folder is set with FILE_STORAGE_PATH.")]),
-          h("div", { class: "card card-pad stack-sm" }, [h("div", { class: "row-between" }, [h("span", { class: "icon-tile teal" }, ico("sparkles", 20)), aiState]), h("h3", {}, "AI provider"), kv([["Provider", s.ai.provider], ["Model", s.ai.model || (s.ai.mock ? "deterministic mock" : "—")], ["Used by", "Course Builder, Quiz Generator, Learning Coach"], ai && ["Limits", `${ai.maxQuestions ?? "—"} questions · ${ai.maxInputChars ?? "—"} chars`]]), h("p", { class: "xs muted" }, "Set AI_ENABLED, AI_PROVIDER, AI_MODEL and AI_API_KEY in the backend environment. Keys never leave the server.")]),
-          h("div", { class: "card card-pad stack-sm" }, [h("div", { class: "row-between" }, [h("span", { class: "icon-tile" }, ico("shield", 20)), Badge("JWT + BCrypt", "", null)]), h("h3", {}, "Access"), kv([["Allowed origins", s.cors], ["People", s.counts.users], ["Courses", s.counts.courses], ["Notifications sent", s.counts.notifications]]), h("p", { class: "xs muted" }, "Single sign-on, HRIS sync and messaging connectors are not part of this release; accounts are managed under People.")]),
-        ]),
-      );
-    } catch (err) { body.replaceChildren(ErrorState({ title: "Status unavailable", description: err.message, onRetry: draw })); }
-  };
-  draw();
-  return { title: "Integrations", crumbs: [{ label: "Integrations" }], el: h("div", { class: "stack-lg" }, [PageHeader({ title: "Integrations", sub: "What this deployment is connected to." }), body]) };
 }
 
 /** A small PNG data-URI of an uploaded image, downscaled so it stays well under the server's logo size cap. */
@@ -162,15 +172,39 @@ async function imageToDataUri(file) {
   return c.toDataURL("image/png");
 }
 
-export function SettingsPage() {
+// Settings (spec §2.1 / 6): Academy profile · Learning & certificate defaults · Roles & access · Notifications · WorkEasy Connect.
+// Optional controls live here rather than in their own menus (spec §1.2).
+const SETTINGS_TABS = [
+  { id: "profile", label: "Academy Profile" },
+  { id: "learning", label: "Learning & Certificates" },
+  { id: "access", label: "Roles & Access" },
+  { id: "notifications", label: "Notifications" },
+  { id: "connect", label: "WorkEasy Connect" },
+];
+
+export function SettingsPage(ctx) {
+  let tab = SETTINGS_TABS.some((t) => t.id === ctx?.query?.tab) ? ctx.query.tab : "profile";
+  const body = h("div", { class: "stack-lg", style: "max-width:860px" });
+  const draw = () => {
+    body.replaceChildren(({ profile: ProfileTab, learning: LearningTab, access: AccessTab, notifications: NotificationsTab, connect: ConnectTab })[tab]());
+  };
+  draw();
+  return { title: "Settings", crumbs: [{ label: "Settings" }], el: h("div", { class: "stack-lg" }, [
+    PageHeader({ title: "Settings", sub: "Your academy's profile, learning defaults, access, notifications and connections." }),
+    Tabs({ tabs: SETTINGS_TABS, active: tab, onChange: (t) => { tab = t; history.replaceState(null, "", `#/settings?tab=${t}`); draw(); }, label: "Settings sections" }),
+    body,
+  ]) };
+}
+
+const savedNote = () => h("span", { class: "save-indicator saved", hidden: true }, "Saved");
+const toggleRow = (title, hint, checked, onChange, attrs = {}) => h("label", { class: "row-between", ...attrs }, [h("span", {}, [h("strong", { class: "small" }, title), h("span", { class: "hint", style: "display:block" }, hint)]), Switch({ checked, label: title, onChange })]);
+
+function ProfileTab() {
   const s = settings();
-  const name = Input({ value: s.orgName }), email = Input({ type: "email", value: s.supportEmail });
-  const expiry = Select({ options: ["0", "6", "12", "24"].map((v) => ({ value: v, label: v === "0" ? "Never expires" : `${v} months` })), value: String(s.certExpiryDefault) });
-  const maxMB = Input({ type: "number", min: "10", max: "5000", value: s.maxVideoMB || 200 });
-  const saved = h("span", { class: "save-indicator saved", hidden: true }, "Saved");
-  // Organisation logo for certificates: undefined = unchanged, "" = remove, data URI = new image.
-  let pendingLogo;
-  const logoPreview = h("img", { alt: "Organisation logo", "data-settings-logo-preview": "", style: `height:44px;max-width:220px;object-fit:contain;${s.orgLogo ? "" : "display:none"}`, src: s.orgLogo || "" });
+  const name = Input({ value: s.orgName, "data-settings-org-name": "" }), email = Input({ type: "email", value: s.supportEmail || "" });
+  const saved = savedNote();
+  let pendingLogo; // undefined = unchanged, "" = remove, data URI = new image
+  const logoPreview = h("img", { alt: "Academy logo", "data-settings-logo-preview": "", style: `height:44px;max-width:220px;object-fit:contain;${s.orgLogo ? "" : "display:none"}`, src: s.orgLogo || "" });
   const removeLogoBtn = Button({ label: "Remove", size: "sm", variant: "ghost", onClick: () => { pendingLogo = ""; logoPreview.style.display = "none"; removeLogoBtn.hidden = true; } });
   removeLogoBtn.hidden = !s.orgLogo;
   const logoInput = h("input", { type: "file", accept: "image/png,image/jpeg,image/webp", hidden: true, "data-settings-logo-input": "", onchange: async (e) => {
@@ -179,22 +213,103 @@ export function SettingsPage() {
     catch { toast("Couldn't read that image.", { type: "error" }); }
     e.target.value = "";
   } });
-  const el = h("div", { class: "stack-lg", style: "max-width:760px" }, [
-    PageHeader({ title: "Settings", sub: "Organisation preferences and platform behaviour." }),
-    Card(h("form", { class: "stack", onsubmit: (e) => { e.preventDefault(); updateSettings({ orgName: name.value.trim() || s.orgName, supportEmail: email.value.trim(), certExpiryDefault: +expiry.value, maxVideoMB: Math.max(10, +maxMB.value || 200), ...(pendingLogo !== undefined && { orgLogo: pendingLogo }) }); pendingLogo = undefined; saved.hidden = false; toast("Settings saved"); } }, [
-      h("h3", {}, "Organisation"), Field({ label: "Organisation name", control: name }), Field({ label: "Support email", control: email }),
-      Field({ label: "Organisation logo", hint: "Printed at the top of every certificate your organisation issues. PNG or JPEG; it is stored small.", control: h("div", { class: "row wrap" }, [logoPreview, Button({ label: "Upload logo", icon: "upload", size: "sm", attrs: { "data-settings-logo": "" }, onClick: () => logoInput.click() }), removeLogoBtn, logoInput]) }),
-      Field({ label: "Default certificate validity", hint: "Used for new courses.", control: expiry }),
-      Field({ label: "Maximum video upload size (MB)", hint: "Applies to Upload Video in the Course Builder.", control: maxMB }),
+  return Card(h("form", { class: "stack", onsubmit: (e) => { e.preventDefault(); updateSettings({ orgName: name.value.trim() || s.orgName, supportEmail: email.value.trim(), ...(pendingLogo !== undefined && { orgLogo: pendingLogo }) }); pendingLogo = undefined; saved.hidden = false; toast("Settings saved"); } }, [
+    h("h3", {}, "Academy profile"),
+    Field({ label: "Academy name", hint: "Shown in the organization switcher and printed on certificates as the issuer.", control: name }),
+    Field({ label: "Support email", hint: "Where Help & Support sends software and account questions from your people.", control: email }),
+    Field({ label: "Academy logo", hint: "Printed at the top of every certificate your academy issues. PNG or JPEG; it is stored small.", control: h("div", { class: "row wrap" }, [logoPreview, Button({ label: "Upload logo", icon: "upload", size: "sm", attrs: { "data-settings-logo": "" }, onClick: () => logoInput.click() }), removeLogoBtn, logoInput]) }),
+    h("div", { class: "row" }, [Button({ label: "Save changes", variant: "primary", attrs: { type: "submit" } }), saved]),
+  ]));
+}
+
+function LearningTab() {
+  const s = settings();
+  const expiry = Select({ options: ["0", "6", "12", "24"].map((v) => ({ value: v, label: v === "0" ? "No expiry" : `${v} months` })), value: String(s.certExpiryDefault ?? 0), attrs: { "data-settings-cert-expiry": "" } });
+  const maxMB = Input({ type: "number", min: "10", max: "5000", value: s.maxVideoMB || 200 });
+  const saved = savedNote();
+  return h("div", { class: "stack-lg" }, [
+    Card(h("form", { class: "stack", onsubmit: (e) => { e.preventDefault(); updateSettings({ certExpiryDefault: +expiry.value, maxVideoMB: Math.max(10, +maxMB.value || 200) }); saved.hidden = false; toast("Settings saved"); } }, [
+      h("h3", {}, "Certificate defaults"),
+      Field({ label: "Default certificate validity", hint: "Applied to new courses that award a certificate. Each course shows the inherited value and can override it. This is how long a certificate stays valid — separate from how long a learner can access a course.", control: expiry }),
+      h("h3", { style: "margin-top:8px" }, "Learning content"),
+      Field({ label: "Maximum video upload size (MB)", hint: "Applies to video lessons uploaded in the course workspace.", control: maxMB }),
       h("div", { class: "row" }, [Button({ label: "Save changes", variant: "primary", attrs: { type: "submit" } }), saved]),
     ])),
     Card(h("div", { class: "stack" }, [
-      h("h3", {}, "Platform"),
-      h("label", { class: "row-between" }, [h("span", {}, [h("strong", { class: "small" }, "In-product guides"), h("span", { class: "hint", style: "display:block" }, "Show “Guide me” across the platform.")]), Switch({ checked: s.guidesEnabled, label: "In-product guides", onChange: (v) => updateSettings({ guidesEnabled: v }) })]),
-      h("label", { class: "row-between" }, [h("span", {}, [h("strong", { class: "small" }, "Instructors can publish"), h("span", { class: "hint", style: "display:block" }, "Off: instructors submit courses for admin review before they go live.")]), Switch({ checked: s.instructorPublish !== false, label: "Instructors can publish", onChange: (v) => updateSettings({ instructorPublish: v }) })]),
-      h("label", { class: "row-between" }, [h("span", {}, [h("strong", { class: "small" }, "Community"), h("span", { class: "hint", style: "display:block" }, "Let learners discuss courses and lessons.")]), Switch({ checked: s.communityEnabled, label: "Community", onChange: (v) => updateSettings({ communityEnabled: v }) })]),
+      h("h3", {}, "Learning experience"),
+      toggleRow("Community", "Let learners discuss courses and ask questions from lessons.", s.communityEnabled !== false, (v) => updateSettings({ communityEnabled: v })),
+      toggleRow("In-product guides", "Show step-by-step guides in Help & Support.", s.guidesEnabled !== false, (v) => updateSettings({ guidesEnabled: v })),
     ])),
-    Card(h("div", { class: "stack-sm" }, [h("h3", {}, "Local demo data"), h("p", { class: "small muted" }, "Clears this browser's cached data and signs you out. Data saved on the server is not affected."), Button({ label: "Reset local data", icon: "refresh", variant: "danger", cls: "align-self-start", onClick: async () => { if (await confirmDialog({ title: "Reset this browser's data?", message: "Cached courses, progress and settings in this browser are cleared; the server keeps everything.", confirmLabel: "Reset", danger: true })) { guideEngine.close(); resetAll(); logout(); location.hash = "#/login"; location.reload(); } } })])),
   ]);
-  return { title: "Settings", crumbs: [{ label: "Settings" }], el };
+}
+
+function AccessTab() {
+  const s = settings();
+  const roles = [
+    ["Academy Admin", "Manages the academy: courses, people, community, reports and settings. Approves or returns courses submitted for review."],
+    ["Instructor", "Builds and teaches assigned courses, reviews submissions and answers learner questions. Publishes directly only when allowed below."],
+    ["Learner", "Learns in permitted courses, joins discussions and downloads their certificates. Sees only their own progress."],
+  ];
+  return h("div", { class: "stack-lg" }, [
+    Card(h("div", { class: "stack" }, [
+      h("h3", {}, "Course review"),
+      toggleRow("Instructors can publish", "Off: instructors submit courses for review, and an academy admin approves or returns them with feedback.", s.instructorPublish !== false, (v) => { updateSettings({ instructorPublish: v }); toast(v ? "Instructors can publish directly" : "Review is on: instructors submit courses for approval"); }, { "data-settings-review": "" }),
+    ])),
+    Card(h("div", { class: "stack-sm" }, [
+      h("h3", {}, "Roles"),
+      h("p", { class: "small muted" }, "One WorkEasy360 account per person. Someone who both teaches and learns switches view from the top bar — no second account."),
+      ...roles.map(([r, d]) => h("div", { class: "list-row" }, [h("span", { class: "icon-tile" }, ico(r === "Learner" ? "book-open" : r === "Instructor" ? "cap" : "crown", 20)), h("div", { class: "grow" }, [h("div", { class: "strong" }, r), h("div", { class: "small muted" }, d)])])),
+      h("div", {}, Button({ label: "Manage people and roles", icon: "users", href: "/people" })),
+    ])),
+  ]);
+}
+
+function NotificationsTab() {
+  const list = h("div");
+  const draw = () => list.replaceChildren(Card(automationRules().map((r) => h("div", { class: "list-row", "data-automation-rule": r.key }, [
+    h("span", { class: "icon-tile" }, ico("bell", 20)),
+    h("div", { class: "grow" }, [h("div", { class: "strong" }, r.name), h("div", { class: "small muted" }, `When: ${r.when} → ${r.then}`)]),
+    Switch({ checked: r.enabled, label: `${r.name} enabled`, onChange: (v) => { updateSettings({ automation: { ...(settings().automation || {}), [r.key]: v } }); toast(`${r.name}: ${v ? "on" : "off"}`, { type: "info", duration: 1600 }); draw(); } }),
+  ])), { pad: false, cls: "list-card" }));
+  draw();
+  return h("div", { class: "stack" }, [
+    h("div", { class: "callout" }, [ico("info", 18), h("div", {}, [h("strong", {}, "Built-in LMS notifications. "), "These run on their own — no workflow to build. Event notifications are sent as things happen; reminders never repeat within their window, and notification previews never include assessment answers."])]),
+    list,
+  ]);
+}
+
+function ConnectTab() {
+  const status = h("div");
+  const kv = (rows) => h("div", { class: "stack-sm small" }, rows.filter(Boolean).map(([k, v]) => h("div", { class: "row-between", style: "gap:12px;align-items:flex-start" }, [h("span", { class: "muted nowrap" }, k), h("strong", { style: "text-align:right;overflow-wrap:anywhere;min-width:0" }, String(v))])));
+  const loadStatus = async () => {
+    if (!isBackendOnline()) { status.replaceChildren(Card(EmptyState({ icon: "plug", title: "Not connected to the server", description: "Sign in against the server to see this academy's connections." }))); return; }
+    status.replaceChildren(LoadingState("Checking connections…"));
+    try {
+      const [s, ai] = await Promise.all([api.systemStatus(), api.aiStatus().catch(() => null)]);
+      const aiState = !s.ai.enabled ? Badge("Not enabled", "", "info") : s.ai.configured ? Badge("Connected", "success", "check") : Badge("Not configured", "danger", "alert");
+      status.replaceChildren(h("div", { class: "grid grid-2", "data-system-status": s.profile }, [
+        h("div", { class: "card card-pad stack-sm" }, [h("div", { class: "row-between" }, [h("span", { class: "icon-tile" }, ico("sparkle", 20)), aiState]), h("h3", {}, "AI Assistant"), kv([["Provider", s.ai.provider], ["Model", s.ai.model || "—"], ai && ["Limits", `${ai.maxQuestions ?? "—"} questions · ${ai.maxInputChars ?? "—"} chars`]]), h("p", { class: "xs muted" }, "Uses the shared WorkEasy360 AI service. Lessons keep working when the assistant is unavailable.")]),
+        h("div", { class: "card card-pad stack-sm" }, [h("div", { class: "row-between" }, [h("span", { class: "icon-tile" }, ico("video", 20)), s.database.connected ? Badge("Connected", "success", "check") : Badge("Unavailable", "danger", "alert")]), h("h3", {}, "Learning files"), kv([["Storage", s.storage.kind], ["Videos stored", s.storage.videos]]), h("p", { class: "xs muted" }, "Lesson videos and files are served only after an enrolment and role check — never as permanent public links.")]),
+      ]));
+    } catch (err) { status.replaceChildren(ErrorState({ title: "Status unavailable", description: err.message, onRetry: loadStatus })); }
+  };
+  loadStatus();
+  const soon = ["Google Sheets", "Zoom", "Zapier", "Pabbly", "Live classes"];
+  return h("div", { class: "stack-lg" }, [
+    h("div", { class: "callout" }, [ico("plug", 18), h("div", {}, [h("strong", {}, "WorkEasy Connect "), "links the LMS to your other WorkEasy360 products and to external systems through authorized API actions and signed webhooks. Connect calls the LMS's own validation — it never writes into LMS records directly."])]),
+    h("section", { class: "stack-sm" }, [h("h3", {}, "Connections in use"), status]),
+    Card(h("div", { class: "stack-sm" }, [
+      h("h3", {}, "What the LMS shares with Connect"),
+      h("div", { class: "grid grid-2" }, [
+        h("div", { class: "stack-sm" }, [h("strong", { class: "small" }, "Events"), ...["Enrolment created", "Course completed", "Certificate issued"].map((e) => h("div", { class: "row-sm small" }, [ico("zap", 16), e]))]),
+        h("div", { class: "stack-sm" }, [h("strong", { class: "small" }, "Actions"), ...["Create or update an allowed contact", "Enrol an eligible learner", "Read permitted progress"].map((e) => h("div", { class: "row-sm small" }, [ico("check", 16), e]))]),
+      ]),
+      h("p", { class: "xs muted" }, "Workflows and their recent results are managed in WorkEasy Connect. Each event carries a stable ID, so a replay never creates a second enrolment, certificate or charge."),
+    ])),
+    Card(h("div", { class: "stack-sm" }, [
+      h("h3", {}, "Native connectors"),
+      h("div", { class: "row wrap" }, soon.map((n) => h("span", { class: "badge", "data-coming-soon": n }, [n, " · Coming Soon"]))),
+      h("p", { class: "xs muted" }, "These aren't available yet and can't be connected."),
+    ])),
+  ]);
 }

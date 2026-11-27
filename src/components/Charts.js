@@ -77,13 +77,14 @@ export function LineChart(data, series, { height = 180, ariaLabel = "Trend", sho
     root.appendChild(svg("path", { d, fill: "none", stroke: s.color, "stroke-width": 2.5, "stroke-linecap": "round", "stroke-linejoin": "round", class: "chart-line" }));
     data.forEach((p, i) => { if (p[s.key]) root.appendChild(svg("circle", { cx: x(i), cy: y(p[s.key]), r: 3.5, fill: s.color, class: "chart-dot" }, [title((p.label || p.date) + ": " + s.label + " " + format(p[s.key]))])); });
   });
-  data.forEach((p, i) => { if (i % showEvery === 0 || i === data.length - 1) { const t = svg("text", { x: x(i), y: height - 6, "text-anchor": i === 0 ? "start" : i === data.length - 1 ? "end" : "middle", "font-size": 11, fill: "#667581" }); t.textContent = p.label || p.date; root.appendChild(t); } });
+  data.forEach((p, i) => { if ((i % showEvery === 0 && (i === 0 || data.length - 1 - i > showEvery * 0.8)) || i === data.length - 1) { const t = svg("text", { x: x(i), y: height - 6, "text-anchor": i === 0 ? "start" : i === data.length - 1 ? "end" : "middle", "font-size": 11, fill: "#667581" }); t.textContent = p.label || p.date; root.appendChild(t); } });
   const legend = h("div", { class: "row wrap xs", style: "gap:14px" }, series.map((s) => h("span", { class: "row-sm" }, [h("span", { class: "dot", style: "color:" + s.color }), s.label])));
   return h("div", { class: "chart chart-draw stack-sm" }, [data.length ? root : h("p", { class: "small muted" }, "No activity in this period."), legend]);
 }
 
 // Funnel: stages reveal one after another; width = share of the first stage. stages: [{stage, count, pct}]
 export function Funnel(stages, { ariaLabel = "Funnel" } = {}) {
+  if (!stages.length || !stages[0].count) return h("p", { class: "small muted", "data-funnel-empty": "" }, "No enrolments in this selection, so there is no funnel to show.");
   const label = ariaLabel + ": " + stages.map((s) => s.stage + " " + s.count + " (" + s.pct + "%)").join(" → ");
   return h("div", { class: "funnel", role: "img", "aria-label": label },
     stages.map((s, i) => h("div", { class: "funnel-stage", style: "--i:" + i + ";--w:" + Math.max(10, s.pct) + "%", "data-funnel-stage": s.stage.toLowerCase(), "data-funnel-count": String(s.count) }, [

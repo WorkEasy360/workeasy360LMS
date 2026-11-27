@@ -37,7 +37,7 @@ export function PlayerPage(ctx) {
   }
   // Paid course without an entitlement (purchase or assignment): the content is locked server-side and redacted locally.
   if (user.role === "learner" && (course.locked || (course.price > 0 && !getEnrollment(user.id, course.id)))) {
-    return { title: courseTitle(course), crumbs: [{ label: "Explore", href: "/explore" }, { label: courseTitle(course) }], el: h("div", { "data-player-locked": "" }, EmptyState({ icon: "lock", title: "This course is locked", description: "Purchase the course to open its lessons. Everything you've already bought is in My Learning.", action: Button({ label: "View course & purchase", icon: "arrow-right", variant: "primary", href: `/explore/${course.id}` }) })) };
+    return { title: courseTitle(course), crumbs: [{ label: "Courses", href: "/catalog" }, { label: courseTitle(course) }], el: h("div", { "data-player-locked": "" }, EmptyState({ icon: "lock", title: "This course is locked", description: "Purchase the course to open its lessons. Everything you've already bought is in My Learning.", action: Button({ label: "View course & purchase", icon: "arrow-right", variant: "primary", href: `/explore/${course.id}` }) })) };
   }
   const all = lessonsOf(course);
   const e = enroll(user.id, course.id);

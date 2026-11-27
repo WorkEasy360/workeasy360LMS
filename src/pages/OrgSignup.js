@@ -1,8 +1,8 @@
 // Self-serve company registration: pick a plan, register the organisation, get the administrator's one-time
 // password-reset link (e-mailed when the server sends mail, shown once otherwise). Fully automated — no
 // WorkEasy360 staff involved. Plans come live from the backend catalogue; nothing is hardcoded.
-import { h, mount } from "../lib/dom.js";
-import { ProductLogo } from "../components/Brand.js";
+import { h } from "../lib/dom.js";
+import { AuthShell, AuthHead } from "./Login.js";
 import { Button } from "../components/Button.js";
 import { Field, Input } from "../components/Form.js";
 import { api } from "../services/api.js";
@@ -38,10 +38,8 @@ export function OrgSignupPage(root) {
   api.publicPlans().then(drawPlans).catch(() => plansHost.replaceChildren(h("p", { class: "small muted" }, "Plans are unavailable right now — your organisation starts on the standard trial.")));
 
   function success(res) {
-    mount(root, h("div", { class: "login login-auth" }, h("div", { class: "login-inner" }, [
-      h("div", { class: "login-brand" }, ProductLogo({ tone: "dark", size: "lg" })),
-      h("h1", { class: "center", id: "page-title", tabindex: "-1" }, `${res.organization} is ready`),
-      h("div", { class: "card card-pad stack", style: "max-width:520px;margin:16px auto 0;text-align:left", "data-orgsignup-done": "" }, [
+    AuthShell(root, [...AuthHead(`${res.organization} is ready`, null),
+      h("div", { class: "auth-form stack", "data-orgsignup-done": "" }, [
         h("p", { class: "small" }, [h("strong", {}, "Your workspace has been created"), ` on the ${res.status === "TRIAL" ? "free trial" : "selected plan"}. The administrator account is `, h("strong", {}, res.adminEmail), "."]),
         res.resetPath
           ? h("div", { class: "stack-sm" }, [
@@ -49,12 +47,12 @@ export function OrgSignupPage(root) {
               h("a", { class: "btn btn-primary", href: res.resetPath, "data-orgsignup-reset": "" }, "Set my password & sign in"),
             ])
           : h("p", { class: "small" }, "We've e-mailed you a one-time link to set your password. Open it to sign in."),
-        h("p", { class: "xs muted" }, "First steps after signing in: set your organisation name and certificate logo under Settings, then add instructors and learners under People."),
+        h("p", { class: "xs muted" }, "First steps after signing in: set your academy name and certificate logo under Settings, then add instructors and learners under People."),
       ]),
-    ])));
+    ], { wide: true });
   }
 
-  const form = h("form", { class: "card card-pad stack", style: "max-width:560px;margin:0 auto;text-align:left", "aria-label": "Register your organisation", novalidate: true, onsubmit: async (e) => {
+  const form = h("form", { class: "auth-form stack", "aria-label": "Register your academy", novalidate: true, onsubmit: async (e) => {
     e.preventDefault(); error.hidden = true;
     const c = company.value.trim(), n = adminName.value.trim(), m = adminEmail.value.trim();
     if (c.length < 2) return fail("Enter your company name.");
@@ -78,15 +76,8 @@ export function OrgSignupPage(root) {
     h("div", { class: "row" }, [h("div", { class: "grow" }, Field({ label: "Your name", control: adminName })), h("div", { class: "grow" }, Field({ label: "Work e-mail", control: adminEmail }))]),
     h("p", { class: "xs muted" }, "No password is sent anywhere: you'll receive a one-time link to set it yourself."),
     error, submit,
-    h("p", { class: "small muted center", style: "margin:4px 0 0" }, ["Already using WorkEasyLMS? ", h("a", { href: "#/login" }, "Sign In")]),
+    h("p", { class: "small muted center", style: "margin:4px 0 0" }, ["Already using WorkEasy360? ", h("a", { href: "#/login" }, "Sign In")]),
   ]);
 
-  mount(root, h("div", { class: "login login-auth" }, [
-    h("div", { class: "login-inner" }, [
-      h("div", { class: "login-brand" }, ProductLogo({ tone: "dark", size: "lg" })),
-      h("h1", { class: "center", id: "page-title", tabindex: "-1" }, "Bring WorkEasyLMS to your company"),
-      h("p", { class: "muted center", style: "margin:10px auto 24px;max-width:560px" }, "Your own private learning workspace, provisioned instantly — courses, people, certificates, analytics and the AI coach, isolated to your organisation."),
-      form,
-    ]),
-  ]));
+  AuthShell(root, [...AuthHead("Start your academy", "Your own private learning workspace — courses, people, community and certificates, isolated to your organization."), form], { wide: true });
 }
