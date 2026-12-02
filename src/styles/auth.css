@@ -199,3 +199,13 @@
 .auth.is-compact .auth-below { position: static; width: auto; margin-top: 14px; }
 .auth.is-compact .auth-card.is-form .ac-title { font-size: 32px; }
 @media (max-width: 420px) { .auth.is-compact .ac-tiles { flex-direction: column; } }
+
+/* Sign in with WorkEasy360 (Login.js): created only when the backend offers it, so the page is the design without it. */
+.ac-sso { font: inherit; cursor: pointer; }
+.ac-sso .ac-sso-mark { width: 32px; height: 32px; flex: none; object-fit: contain; }
+.ac-secondary.ac-sso { font-weight: 600; font-size: 22px; line-height: 1; }
+.ac-primary.ac-sso { font-weight: 600; font-size: 25px; line-height: 1; }
+.ac-sso-note { margin: 0; text-align: center; font-size: 17px; line-height: 24px; color: #1C326C; }
+.ac-error a { color: inherit; font-weight: 700; text-decoration: underline; }
+.auth-card.is-login.is-sso-only { height: 600px; }
+.auth.is-compact .auth-card.is-login.is-sso-only { height: auto; }

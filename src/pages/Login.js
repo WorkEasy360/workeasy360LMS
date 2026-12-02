@@ -8,7 +8,8 @@ import { BRAND_IMAGES } from "../components/Brand.js";
 import { LoginStory, Lockup } from "../components/LoginArt.js";
 import { login, DEMO_USER_BY_ROLE, DEMO_EMAIL_BY_ROLE, DEMO_PASSWORD, DEMO_ENABLED, loginReal, setRemember } from "../lib/store.js";
 import { userById } from "../services/people.js";
-import { navigate } from "../router.js";
+import { navigate, currentRoute } from "../router.js";
+import { loadSsoConfig, startWorkeasy360SignIn, ssoErrorMessage } from "../services/sso.js";
 
 const STAGE_W = 1672, STAGE_H = 941;
 // Horizontal spacing: the dark panel's widest element (the "One Login" banner, design x 40–965) and the card (615 wide,
@@ -106,16 +107,17 @@ export function LoginPage(root) {
     h("a", { class: "ac-secondary ac-el", href: "#/signup", style: "--x:30px;--y:630px;--w:555px;--h:51px", "data-login-signup": "" }, [ico("user-plus", 34), h("span", {}, "Create LMS Account")]),
   ]);
 
+  const tiles = h("div", { class: "ac-tiles ac-el", style: "--x:16px;--y:708px;--w:586px;--h:144px" }, TILES.map((t) => h("div", { class: "ac-tile" }, [
+    h("span", { class: "ac-tile-ico", html: tileSvg(t.icon) }),
+    h("strong", {}, t.title), h("span", {}, [t.text[0], h("br"), t.text[1]]),
+  ])));
   const card = [
     h("div", { class: "ac-el ac-logo", style: "--x:139px;--y:20px" }, Lockup({ src: BRAND_IMAGES.logo, markH: 49, textX: 67.2, textY: 1.8, textScale: 0.4488 })),
     h("div", { class: "ac-pill ac-el", style: "--x:220px;--y:85px;--w:174px;--h:48px" }, [ico("cap", 50), h("span", {}, "LMS")]),
     h("h1", { class: "ac-title ac-el", id: "page-title", tabindex: "-1", style: "--x:0;--y:144.2px;--w:615px" }, "LMS Login"),
     sub, error,
     form,
-    h("div", { class: "ac-tiles ac-el", style: "--x:16px;--y:708px;--w:586px;--h:144px" }, TILES.map((t) => h("div", { class: "ac-tile" }, [
-      h("span", { class: "ac-tile-ico", html: tileSvg(t.icon) }),
-      h("strong", {}, t.title), h("span", {}, [t.text[0], h("br"), t.text[1]]),
-    ]))),
+    tiles,
   ];
 
   const demo = DEMO_ENABLED && h("div", { class: "auth-demo", "data-demo-workspaces": "" }, [
@@ -130,5 +132,56 @@ export function LoginPage(root) {
     }),
   ]);
 
-  AuthShell(root, card, { login: true, below: demo });
+  const page = AuthShell(root, card, { login: true, below: demo });
+
+  // ---- Sign in with WorkEasy360 (docs/workeasy360-sso.md) ----
+  // Offered only when the backend has it configured, so without it this page is exactly the design. Never started
+  // automatically from this page (integration guide 6a/6b): the person chooses. When LMS is SSO-only, the password way
+  // in is not offered at all.
+  const ssoCode = currentRoute().query?.sso_error;
+  const showSsoError = (config) => {
+    const message = ssoErrorMessage(ssoCode);
+    if (!message) return;
+    // No access to LMS (not bought, or no seat): a way back to the WorkEasy360 Store, where an owner can get it.
+    const storeUrl = STORE_LINK_CODES.has(ssoCode) && safeStoreUrl(config?.storeUrl);
+    error.replaceChildren(message, ...(storeUrl ? [" ", h("a", { href: storeUrl, target: "_top", rel: "noopener", "data-sso-store": "" }, "Open the WorkEasy360 Store")] : []));
+    error.hidden = false; sub.hidden = true;
+  };
+  showSsoError(null);
+  loadSsoConfig().then((config) => {
+    if (!page.isConnected) return;
+    showSsoError(config);
+    if (!config?.enabled) return;
+    const ssoButton = h("button", { class: ["ac-el", "ac-sso", config.ssoOnly ? "ac-primary" : "ac-secondary"], type: "button", "data-sso-start": "",
+      onclick: () => startWorkeasy360SignIn({ next: currentRoute().query?.next }) }, [
+      h("img", { class: "ac-sso-mark", src: BRAND_IMAGES.mark, alt: "", width: 32, height: 32 }),
+      h("span", {}, "Continue with WorkEasy360"),
+    ]);
+    if (config.ssoOnly) {
+      // Only WorkEasy360: the password fields, the account links and the "OR" line go; the button takes their place.
+      const note = h("p", { class: "ac-sso-note ac-el" }, "One WorkEasy360 account for Academy Admin, Instructor and Learner.");
+      form.hidden = true;
+      form.after(ssoButton, note);
+      place(ssoButton, 30, 290, 555, 58); place(note, 0, 366, 615); place(tiles, 16, 420);
+      page.querySelector(".auth-card")?.classList.add("is-sso-only");
+    } else {
+      // Password sign-in stays. WorkEasy360 is the second way in: under "OR", above "Create LMS Account".
+      const or = form.querySelector(".ac-or"), signup = form.querySelector("[data-login-signup]");
+      or.after(ssoButton);
+      place(or, 31, 572, 554, 32); place(ssoButton, 30, 612, 555, 46); place(signup, 30, 666, 555, 46); place(tiles, 16, 724);
+    }
+  });
+}
+
+// Refusals for which the WorkEasy360 Store is the way forward (the organization lacks LMS, or the person lacks a seat).
+const STORE_LINK_CODES = new Set(["not_entitled", "no_seat"]);
+/** The Store address from the backend's public config, only if it is an absolute https (or local http) URL. */
+function safeStoreUrl(raw) {
+  try { const u = new URL(raw); return u.protocol === "https:" || (u.protocol === "http:" && /^(localhost|127\.)/.test(u.hostname)) ? u.href : null; } catch { return null; }
+}
+/** Moves a design-positioned element (desktop layout; the stacked phone layout ignores these). */
+function place(el, x, y, w, height) {
+  el.style.setProperty("--x", x + "px"); el.style.setProperty("--y", y + "px");
+  if (w != null) el.style.setProperty("--w", w + "px");
+  if (height != null) el.style.setProperty("--h", height + "px");
 }
