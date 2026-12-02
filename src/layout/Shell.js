@@ -9,7 +9,8 @@ import { Button } from "../components/Button.js";
 import { Badge } from "../components/Badge.js";
 import { openDrawer, openModal, confirmDialog, toast } from "../components/Overlay.js";
 import { Field, Input } from "../components/Form.js";
-import { api } from "../services/api.js";
+import { api, hasWorkeasy360Session } from "../services/api.js";
+import { ssoConfig } from "../services/sso.js";
 import { EmptyState } from "../components/States.js";
 import { getUser, login, logout, resetAll, setView, VIEWS_BY_ROLE, DEMO_USER_BY_ROLE, DEMO_ENABLED } from "../lib/store.js";
 import { unreadCount, notificationsFor, markRead, initials, avatarBg, settings } from "../services/people.js";
@@ -145,6 +146,8 @@ export function renderTopbar(pageMeta = {}, path = "/") {
         ...["learner", "instructor", "admin"].map((r) => ({ label: `Sign in as demo ${ROLE_LABEL[r].toLowerCase()}`, icon: baseRole === r ? "check" : "user", onClick: () => { if (r !== baseRole) { login(DEMO_USER_BY_ROLE[r]); navigate("/", { replace: true }); } } })),
         "sep",
         { label: "Reset demo data", icon: "refresh", onClick: async () => { if (await confirmDialog({ title: "Reset demo data?", message: "This restores all courses, progress, posts and guides to their original state.", confirmLabel: "Reset", danger: true })) { resetAll(); logout(); location.hash = "#/login"; location.reload(); } } },
+      ] : hasWorkeasy360Session() ? [
+        // A WorkEasy360 sign-in has no WorkEasyLMS password: it is managed in WorkEasy360.
       ] : [
         { label: "Change password", icon: "shield", onClick: () => changePasswordDialog() },
         "sep",

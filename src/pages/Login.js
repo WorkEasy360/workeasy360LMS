@@ -8,7 +8,8 @@ import { BRAND_IMAGES } from "../components/Brand.js";
 import { LoginStory, Lockup } from "../components/LoginArt.js";
 import { login, DEMO_USER_BY_ROLE, DEMO_EMAIL_BY_ROLE, DEMO_PASSWORD, DEMO_ENABLED, loginReal, setRemember } from "../lib/store.js";
 import { userById } from "../services/people.js";
-import { navigate } from "../router.js";
+import { navigate, currentRoute } from "../router.js";
+import { loadSsoConfig, startWorkeasy360SignIn, ssoErrorMessage } from "../services/sso.js";
 
 const STAGE_W = 1672, STAGE_H = 941;
 // Horizontal spacing: the dark panel's widest element (the "One Login" banner, design x 40–965) and the card (615 wide,
