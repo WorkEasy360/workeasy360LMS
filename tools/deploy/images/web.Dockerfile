@@ -13,6 +13,10 @@ RUN find /usr/share/nginx/html/index.html /usr/share/nginx/html/src -type f -exe
  && find /usr/share/nginx/html/src -type d -exec chmod 755 {} +
 # Every file is revalidated on each use (a cheap 304 when unchanged, thanks to ETag). Browsers and Cloudflare then
 # pick up a new release at once, instead of mixing cached old files with new ones for hours.
-RUN printf 'server {\n  listen 8080;\n  server_tokens off;\n  root /usr/share/nginx/html;\n  location / { add_header Cache-Control "no-cache" always; try_files $uri $uri/ /index.html; }\n  location = /healthz { access_log off; return 200 "ok"; }\n}\n' > /etc/nginx/conf.d/default.conf
+# WorkEasy360's automatic sign-in setup (ADR-074) fetches /.well-known/workeasy360-sso from the application's own
+# origin. The gateway sends everything outside /api/ to this container, so that one path is passed on to the api
+# container (compose service "api"). The name is resolved through Docker's DNS when a request arrives, so nginx starts
+# even while the api is down.
+RUN printf 'server {\n  listen 8080;\n  server_tokens off;\n  root /usr/share/nginx/html;\n  location / { add_header Cache-Control "no-cache" always; try_files $uri $uri/ /index.html; }\n  location = /healthz { access_log off; return 200 "ok"; }\n  location = /.well-known/workeasy360-sso { resolver 127.0.0.11 valid=30s ipv6=off; set $lms_api http://api:8080; proxy_pass $lms_api; proxy_set_header Host $host; }\n}\n' > /etc/nginx/conf.d/default.conf
 USER nginx
 EXPOSE 8080

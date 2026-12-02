@@ -1,9 +1,7 @@
 package com.workeasy360.backend.sso.entitlement;
 
 import java.time.Clock;
-import java.time.Duration;
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -29,8 +27,10 @@ import org.slf4j.LoggerFactory;
  *   <li><strong>A refusal of this product's own client (400/401/403) is client-wide and fails closed.</strong> For
  *       60 s every question is answered {@code refused} without asking; then one question is asked again while the
  *       rest still fail closed; a 429 within 5 minutes of a refusal counts as that refusal.
- *   <li>A known denial does not lapse into access while it is in use: only a fresh answer replaces it. A denial
- *       nobody has used for longer than the session idle timeout is dropped.
+ *   <li>A known denial never lapses into access (integration guide section 7): only a fresh answer replaces it. It
+ *       is kept without expiry in each process, so neither idle time nor a later outage hands access back. Only if
+ *       more than {@value #MAX_DENIALS} different denials pile up is the least recently used one dropped, with a
+ *       warning.
  *   <li>One request asks while the others use the last answer; a first check is never waved through because another
  *       request happens to be asking.
  * </ul>
@@ -44,6 +44,8 @@ public class Workeasy360Entitlements {
     static final int CLIENT_REFUSAL_SECONDS = 60;
     static final int REFUSAL_AFTERMATH_SECONDS = 300;
     static final int MAX_ENTRIES = 10_000;
+    /** A safety bound only: each entry is one (organization, person) whose access WorkEasy360 ended. */
+    static final int MAX_DENIALS = 100_000;
 
     /** The reason recorded when WorkEasy360 refused this product's own client. */
     public static final String REFUSED = "refused";
@@ -72,7 +74,6 @@ public class Workeasy360Entitlements {
 
     private final EntitlementClient client;
     private final Clock clock;
-    private final long denialIdleMillis;
     private final Object lock = new Object();
     private final Map<String, Entry> allowances = new LinkedHashMap<>(16, 0.75f, true);
     private final Map<String, Entry> denials = new LinkedHashMap<>(16, 0.75f, true);
@@ -84,10 +85,9 @@ public class Workeasy360Entitlements {
     private volatile long lastRefusalMillis = Long.MIN_VALUE / 2;
     private final AtomicBoolean probing = new AtomicBoolean();
 
-    public Workeasy360Entitlements(EntitlementClient client, Clock clock, Duration denialIdleLimit) {
+    public Workeasy360Entitlements(EntitlementClient client, Clock clock) {
         this.client = client;
         this.clock = clock;
-        this.denialIdleMillis = denialIdleLimit.toMillis();
     }
 
     /** @param subject the person's {@code sub}, or {@code null} for an organization-level question */
@@ -190,10 +190,6 @@ public class Workeasy360Entitlements {
         synchronized (lock) {
             Entry denial = denials.get(key);
             if (denial != null) {
-                if (now - denial.lastUsedMillis() > denialIdleMillis) {
-                    denials.remove(key);
-                    return null;
-                }
                 Entry used = denial.used(now);
                 denials.put(key, used);
                 return used;
@@ -222,9 +218,10 @@ public class Workeasy360Entitlements {
             } else {
                 allowances.remove(key);
                 denials.put(key, entry);
-                dropIdleDenials(now);
-                while (denials.size() > MAX_ENTRIES) {
-                    denials.remove(denials.keySet().iterator().next());
+                while (denials.size() > MAX_DENIALS) {
+                    String dropped = denials.keySet().iterator().next();
+                    denials.remove(dropped);
+                    log.warn("workeasy360.entitlement_denial_dropped key={} reason=more_than_{}_denials", dropped, MAX_DENIALS);
                 }
             }
         }
@@ -232,17 +229,6 @@ public class Workeasy360Entitlements {
                 || !previous.access().reason().equals(entry.access().reason())) {
             log.info("workeasy360.entitlement_changed allowed={} reason={}",
                     entry.access().allowed(), entry.access().reason());
-        }
-    }
-
-    private void dropIdleDenials(long now) {
-        Iterator<Entry> iterator = denials.values().iterator();
-        while (iterator.hasNext()) {
-            if (now - iterator.next().lastUsedMillis() > denialIdleMillis) {
-                iterator.remove();
-            } else {
-                break;
-            }
         }
     }
 

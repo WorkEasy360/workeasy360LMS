@@ -55,6 +55,8 @@ public class Workeasy360AuthController {
         config.put("startPath", AuthorizationRequestResolver.START_PATH);
         config.put("workeasy360SignOut", properties.signOutOfWorkeasy360Offered());
         config.put("signedOutMarker", marker.cookieName());
+        // Where a person refused for want of the product or a seat can get it (integration guide section 7).
+        config.put("storeUrl", properties.storeUrl() == null ? "" : properties.storeUrl().strip());
         return config;
     }
 

@@ -1,7 +1,11 @@
 import { route, notFound, startRouter, navigate, refreshRoute, currentRoute } from "./router.js";
 import { getUser, login, DEMO_USER_BY_ROLE, DEMO_EMAIL_BY_ROLE, DEMO_PASSWORD, DEMO_ENABLED, loginReal, isBackendOnline, restoreWorkeasy360Session } from "./lib/store.js";
-import { getToken } from "./services/api.js";
+import { getToken, setAccessEndedHandler } from "./services/api.js";
 import { loadSsoConfig, shouldAutoStart, startWorkeasy360SignIn, clearAutoStart, isUuid } from "./services/sso.js";
+import { showAccessEnded } from "./components/AccessEnded.js";
+
+// WorkEasy360 ended this organization's or person's access: one clear page, with the way forward (guide section 7).
+setAccessEndedHandler((denial) => { showAccessEnded(denial); });
 import { bus } from "./lib/events.js";
 import { hydrateMyCourses, hydrateCatalog } from "./services/courseSync.js";
 import { hydrateMyLearning } from "./services/learningSync.js";

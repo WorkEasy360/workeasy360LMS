@@ -31,11 +31,11 @@ import com.workeasy360.backend.sso.web.SameOriginWritesFilter;
 import com.workeasy360.backend.sso.web.SignInEntryFilter;
 import com.workeasy360.backend.sso.web.SignInHandlers;
 import com.workeasy360.backend.sso.web.SignedOutMarker;
+import com.workeasy360.backend.sso.web.WellKnownController;
 import com.workeasy360.backend.sso.web.Workeasy360SessionFilter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.time.Clock;
-import java.time.Duration;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -165,9 +165,8 @@ public class SecurityConfig {
     public SignInRecordCleanup signInRecordCleanup(SignInRecords records) { return new SignInRecordCleanup(records); }
 
     @Bean
-    public Workeasy360Entitlements workeasy360Entitlements(Workeasy360Provider provider, Clock clock,
-            @Value("${server.servlet.session.timeout:8h}") Duration sessionIdleTimeout) {
-        return new Workeasy360Entitlements(new EntitlementClient(provider), clock, sessionIdleTimeout);
+    public Workeasy360Entitlements workeasy360Entitlements(Workeasy360Provider provider, Clock clock) {
+        return new Workeasy360Entitlements(new EntitlementClient(provider), clock);
     }
 
     @Bean
@@ -241,6 +240,8 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/api/certificates/verify/**").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/sync/stream").permitAll() // authenticated by its one-time ticket
                 .requestMatchers("/api/public/**").permitAll() // plan catalogue + self-serve company registration
+                // ADR-074 automatic sign-in setup: public by design (public key, addresses, a proof for a challenge).
+                .requestMatchers(HttpMethod.GET, WellKnownController.PATH).permitAll()
                 .anyRequest().authenticated()
             )
             // Missing/expired/invalid token or session → 401 (the frontend treats it as "session expired"); wrong role → 403.

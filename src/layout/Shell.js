@@ -154,9 +154,9 @@ export function renderTopbar(pageMeta = {}, path = "/") {
       ]),
       { label: "Help & Support", icon: "headset", onClick: openHelp },
       // "Sign out" ends the LMS session only; the second item also signs out of WorkEasy360 (its own page).
-      { label: "Sign out", icon: "logout", onClick: async () => { guideEngine.close(); await signOut(); navigate("/login"); } },
+      { label: "Sign out", icon: "logout", onClick: async () => { guideEngine.close(); try { await signOut(); navigate("/login"); } catch (err) { toast(err.message, { type: "error" }); } } },
       ...(hasWorkeasy360Session() && ssoConfig()?.workeasy360SignOut ? [
-        { label: "Sign out of LMS and WorkEasy360", icon: "logout", onClick: async () => { guideEngine.close(); if (!(await signOut({ workeasy360: true }))) navigate("/login"); } },
+        { label: "Sign out of LMS and WorkEasy360", icon: "logout", onClick: async () => { guideEngine.close(); try { if (!(await signOut({ workeasy360: true }))) navigate("/login"); } catch (err) { toast(err.message, { type: "error" }); } } },
       ] : []),
     ],
     renderTrigger: ({ onClick }) => h("button", { class: "user-btn", type: "button", onclick: onClick, "aria-label": `Account menu for ${user.name}` }, [

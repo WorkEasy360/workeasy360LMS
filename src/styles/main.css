@@ -323,3 +323,12 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
    measured from the mockups (the Home dashboards and the Courses list) keep the base scale they were matched at. */
 .page-inner { --fs-xs: 14px; --fs-sm: 15.5px; --fs-md: 17px; --fs-lg: 19px; --fs-xl: 22px; --fs-2xl: 28px; --fs-3xl: 34px; font-size: var(--fs-md); }
 .page-inner:has(> .home), .page-inner.is-courses { --fs-xs: 12px; --fs-sm: 13px; --fs-md: 15px; --fs-lg: 17px; --fs-xl: 20px; --fs-2xl: 26px; --fs-3xl: 32px; }
+
+/* "Your access to LMS has ended" (components/AccessEnded.js): one page over the app, outside the zoomed frame. */
+.access-ended { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 16px; background: rgba(15, 23, 42, 0.55); }
+.access-ended-card { width: min(520px, 100%); padding: 28px 28px 24px; border-radius: 16px; background: var(--c-surface, #fff); box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25); text-align: center; }
+.access-ended-card h1 { margin: 12px 0 8px; font-size: 24px; line-height: 1.25; }
+.access-ended-card h1:focus { outline: none; }
+.access-ended-card p { margin: 0 0 20px; color: var(--c-text-2, #334155); font-size: 17px; line-height: 1.5; }
+.access-ended-icon { display: inline-grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: #FDECEC; color: #B91C1C; }
+.access-ended-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }

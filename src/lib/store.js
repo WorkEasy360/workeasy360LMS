@@ -171,13 +171,26 @@ export function logout() {
 }
 
 /**
- * Signs out of WorkEasyLMS. A WorkEasy360 session is ended on the server first (POST /api/auth/logout, which also
- * leaves the "signed out" marker so nothing starts a new sign-in by itself); a password session only drops its token,
- * as before. With `workeasy360: true` the browser then goes on to WorkEasy360's own sign-out.
+ * Signs out of LMS. A WorkEasy360 session is ended on the server first (POST /api/auth/logout, which also leaves the
+ * "signed out" marker so nothing starts a new sign-in by itself); a password session only drops its token, as before.
+ * With `workeasy360: true` the browser then goes on to WorkEasy360's own sign-out.
+ *
+ * The server's answer matters: a session it still holds would sign the person straight back in at the next page load.
+ * So the request is tried twice (a 401 means it had ended already); if it still fails, this throws and the person
+ * stays signed in, and is told so.
  */
 export async function signOut({ workeasy360 = false } = {}) {
   const wasW360 = hasWorkeasy360Session();
-  if (wasW360) { try { await api.logoutSession(); } catch (err) { console.warn("[auth] server sign-out failed:", err.message); } }
+  if (wasW360) {
+    for (let attempt = 1; ; attempt++) {
+      try { await api.logoutSession(); break; }
+      catch (err) {
+        if (err.status === 401) break;
+        console.warn("[auth] server sign-out failed:", err.message);
+        if (attempt >= 2) throw new Error("You couldn't be signed out just now. Check your connection and try again.");
+      }
+    }
+  }
   logout();
   if (wasW360 && workeasy360) { location.href = api.workeasy360LogoutUrl(); return true; }
   return false;

@@ -30,5 +30,7 @@ class UnconfiguredTest {
                 .andExpect(header().string("Location", "/#/login?sso_error=unavailable"));
         mvc.perform(get("/api/courses")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/public/plans")).andExpect(status().isOk());
+        // ADR-074: no document until sign-in is configured (Super Admin shows "Pending Configuration").
+        mvc.perform(get("/.well-known/workeasy360-sso")).andExpect(status().isNotFound());
     }
 }

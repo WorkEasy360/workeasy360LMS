@@ -34,6 +34,10 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param appUrl                where the single-page app lives (APP_PUBLIC_URL); empty = this origin
  * @param discoveryTtl          how long the discovery document is reused
  * @param httpTimeout           overall deadline of every call to WorkEasy360
+ * @param storeUrl              the WorkEasy360 Store (ADR-065), offered when access is refused for want of the product
+ *                              or a seat; empty = no link
+ * @param defaultRole           the role of a new member whose ID token names no usable {@code product_role}
+ *                              ({@code WORKEASY360_DEFAULT_ROLE}: {@code learner}, {@code instructor} or {@code admin})
  */
 @ConfigurationProperties(prefix = "workeasy360")
 public record Workeasy360Properties(
@@ -51,7 +55,9 @@ public record Workeasy360Properties(
         @DefaultValue({"openid", "email", "profile", "organization"}) List<String> scopes,
         String appUrl,
         @DefaultValue("1h") Duration discoveryTtl,
-        @DefaultValue("10s") Duration httpTimeout) {
+        @DefaultValue("10s") Duration httpTimeout,
+        @DefaultValue("https://store.workeasy360.com") String storeUrl,
+        @DefaultValue("learner") String defaultRole) {
 
     /** Everything a sign-in needs is present. Says nothing about whether WorkEasy360 is reachable. */
     public boolean isConfigured() {

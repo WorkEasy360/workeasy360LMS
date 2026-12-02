@@ -51,9 +51,10 @@ import org.springframework.transaction.support.TransactionTemplate;
  *       identity, never the platform owner, and each such link is audited ({@code workeasy360.account_linked},
  *       automatic). A link never removes the account's password or ends its sessions: {@code WORKEASY360_SSO_ONLY}
  *       is what retires password sign-in;</li>
- *   <li>otherwise a new account: the organization's administrator when it has nobody yet (the first person of an
- *       organization WorkEasy360 just created), a learner otherwise. Administrators change roles under People as
- *       before.</li>
+ *   <li>otherwise a new account: the organization's administrator when this very sign-in created the organization
+ *       (its creator); otherwise the role WorkEasy360's default product-role policy sends ({@code product_role},
+ *       ADR-078, {@link ProductRoles}), else {@code WORKEASY360_DEFAULT_ROLE} (learner). Decided when the account is
+ *       created only; administrators change roles under People as before.</li>
  * </ol>
  * An address that belongs to an account in another organization is refused ({@code account_conflict}): WorkEasyLMS
  * addresses are unique, so the person cannot have a second account. A deactivated account is refused
@@ -68,9 +69,12 @@ public class Workeasy360Accounts {
     private static final Logger log = LoggerFactory.getLogger(Workeasy360Accounts.class);
     private static final int ATTEMPTS = 3;
 
-    /** The verified claims a sign-in carries. */
+    /**
+     * The verified claims a sign-in carries. {@code productRole} is ADR-078's {@code product_role}, already checked
+     * for its shape ({@link ProductRoles#readClaim}); {@code null} when absent.
+     */
     public record SignInClaims(String issuer, String subject, UUID workeasy360OrgId, String organizationName,
-                               String email, String name) {
+                               String email, String name, String productRole) {
     }
 
     /** The account the sign-in is for. */
@@ -143,9 +147,9 @@ public class Workeasy360Accounts {
 
     private Linked signInOnce(SignInClaims claims) {
         Instant now = clock.instant();
-        String orgId = organization(claims, now);
-        // One sign-in at a time per organization from here on: "the first person becomes its administrator" must not
-        // be true of two people at once.
+        Tenant tenant = organization(claims, now);
+        String orgId = tenant.orgId();
+        // One sign-in at a time per organization from here on.
         jdbc.query("select id from organizations where id = ? for update", rs -> { }, orgId);
 
         Optional<FederatedIdentities.Identity> known = identities.find(claims.issuer(), claims.subject());
@@ -182,7 +186,12 @@ public class Workeasy360Accounts {
             return new Linked(user.getId(), orgId, user.getRole());
         }
 
-        boolean first = users.countByOrgId(orgId) == 0;
+        // The person whose sign-in created the tenant just now is its administrator: the owner's role is for the
+        // tenant's creator only (ADR-078), never from a claim. Everyone else - including the first person to arrive in
+        // a tenant an operator linked - gets the role WorkEasy360's default product-role policy sends, else
+        // WORKEASY360_DEFAULT_ROLE. Only now, when the account is created: a returning person keeps the role an LMS
+        // administrator gave them.
+        boolean first = tenant.createdNow();
         if (!first) {
             try {
                 lmsPlans.requireUserCapacity(orgId); // the organization's own WorkEasyLMS plan, when it has one
@@ -190,25 +199,43 @@ public class Workeasy360Accounts {
                 throw new Refused(SignInErrors.NO_SEAT, "WorkEasyLMS plan seat limit reached");
             }
         }
-        Role role = first ? Role.ADMIN : Role.LEARNER;
+        Role defaultRole = ProductRoles.defaultRole(properties.defaultRole());
+        Role role = first ? Role.ADMIN : ProductRoles.forNewMember(claims.productRole(), defaultRole);
+        String roleSource = first ? "the creator of the organization"
+                : ProductRoles.source(claims.productRole());
         String name = displayName(claims.name(), email);
         User user = users.saveAndFlush(User.builder()
                 .name(name).email(email).role(role).orgId(orgId)
                 .passwordHash(encoder.encode(unguessable()))
-                .title(first ? "Administrator" : "Learner").dept(first ? "Management" : "WorkEasy360")
+                .title(title(role)).dept(first ? "Management" : "WorkEasy360")
                 .hue((int) (Math.abs(email.hashCode()) % 360)).status("ACTIVE").streak(0)
                 .tokensValidAfter(now)
                 .build());
         identities.insert(claims.issuer(), claims.subject(), user.getId(), email, claims.name(), now);
-        audit.record(user.getId(), orgId, "workeasy360.account_created", "first WorkEasy360 sign-in, role " + role);
-        log.info("workeasy360.account_created user={} organization={} role={}", user.getId(), orgId, role);
+        audit.record(user.getId(), orgId, "workeasy360.account_created",
+                "first WorkEasy360 sign-in, role " + role + " from " + roleSource);
+        log.info("workeasy360.account_created user={} organization={} role={} source={}", user.getId(), orgId, role,
+                roleSource);
         return new Linked(user.getId(), orgId, role);
     }
 
+    private static String title(Role role) {
+        return switch (role) {
+            case ADMIN -> "Administrator";
+            case INSTRUCTOR -> "Instructor";
+            default -> "Learner";
+        };
+    }
+
+    /** The tenant a sign-in is for, and whether this sign-in created it. */
+    private record Tenant(String orgId, boolean createdNow) {
+    }
+
     /** The WorkEasyLMS organization for the token's organization, created and linked when allowed. */
-    private String organization(SignInClaims claims, Instant now) {
+    private Tenant organization(SignInClaims claims, Instant now) {
         Optional<OrganizationLinks.Link> link = links.find(claims.issuer(), claims.workeasy360OrgId());
         String orgId;
+        boolean createdNow = false;
         if (link.isPresent()) {
             orgId = link.get().orgId();
         } else if (properties.autoProvision()) {
@@ -222,6 +249,7 @@ public class Workeasy360Accounts {
             log.info("workeasy360.organization_created organization={} workeasy360_organization={}",
                     created.getId(), claims.workeasy360OrgId());
             orgId = created.getId();
+            createdNow = true;
         } else {
             throw new Refused(SignInErrors.REFUSED, "organization not linked and auto-provisioning is off");
         }
@@ -238,7 +266,7 @@ public class Workeasy360Accounts {
         } catch (ApiException lapsed) {
             throw new Refused(SignInErrors.NOT_ENTITLED, "WorkEasyLMS subscription not active");
         }
-        return org.getId();
+        return new Tenant(org.getId(), createdNow);
     }
 
     private static void requireUsable(User user, String orgId) {

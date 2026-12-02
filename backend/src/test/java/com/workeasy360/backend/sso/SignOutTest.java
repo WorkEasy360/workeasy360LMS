@@ -67,4 +67,13 @@ class SignOutTest extends SsoTestBase {
         assertThat(mvc.perform(get("/api/auth/workeasy360/logout")).andReturn().getResponse().getHeader("Location"))
                 .isEqualTo("/#/login");
     }
+
+    @Test
+    @DisplayName("a successful sign-in clears the signed-out marker, so the next visit may start a sign-in again")
+    void signInClearsTheMarker() throws Exception {
+        MvcResult callback = signInFresh("organization=" + UUID.randomUUID(), spec -> spec.subject = uuid());
+        assertThat(ssoError(callback)).isNull();
+        assertThat(callback.getResponse().getHeaders("Set-Cookie")).anySatisfy(c -> assertThat(c)
+                .startsWith("__Host-lms_signed_out=").contains("Max-Age=0"));
+    }
 }

@@ -43,11 +43,16 @@ export function authHeaders(method = "POST") {
 }
 
 export class ApiError extends Error {
-  constructor(status, message, code) { super(message); this.status = status; this.code = code; }
+  constructor(status, message, code, reason) { super(message); this.status = status; this.code = code; this.reason = reason; }
 }
 
 let onUnauthorized = () => {};
 export const setUnauthorizedHandler = (fn) => (onUnauthorized = fn);
+// WorkEasy360 ended this organization's or person's access (403 workeasy360_access_ended, integration guide section 7):
+// the session itself stays valid, so the app shows one "access has ended" page instead of failing request by request.
+export const ACCESS_ENDED = "workeasy360_access_ended";
+let onAccessEnded = () => {};
+export const setAccessEndedHandler = (fn) => (onAccessEnded = fn);
 
 async function request(path, { method = "GET", body, form, headers = {}, keepalive = false } = {}) {
   const session = getSessionKey();
@@ -73,7 +78,10 @@ async function request(path, { method = "GET", body, form, headers = {}, keepali
   if (res.status === 204) return null;
   const isJson = (res.headers.get("content-type") || "").includes("application/json");
   const payload = isJson ? await res.json().catch(() => null) : await res.text().catch(() => null);
-  if (!res.ok) throw new ApiError(res.status, (payload && payload.message) || `Request failed (${res.status}) on ${method} ${path}`, payload && payload.code);
+  if (!res.ok) {
+    if (res.status === 403 && payload && payload.code === ACCESS_ENDED) { try { onAccessEnded({ reason: payload.reason, message: payload.message }); } catch {} }
+    throw new ApiError(res.status, (payload && payload.message) || `Request failed (${res.status}) on ${method} ${path}`, payload && payload.code, payload && payload.reason);
+  }
   return payload;
 }
 

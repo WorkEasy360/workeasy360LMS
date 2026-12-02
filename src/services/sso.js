@@ -2,7 +2,7 @@
 //
 // The browser never holds a WorkEasy360 token: the backend runs the whole OpenID Connect flow and keeps the session
 // behind an httpOnly cookie. All the app does is send the person to /api/auth/workeasy360/start, show why a sign-in
-// failed (?sso_error=<code>), and, only when WorkEasyLMS is SSO-only, start a sign-in by itself for a page that needs
+// failed (?sso_error=<code>), and, only when LMS is SSO-only, start a sign-in by itself for a page that needs
 // one (integration guide section 6b) - never on the sign-in page, never right after a sign-out, never in a loop.
 import { api } from "./api.js";
 
@@ -52,17 +52,17 @@ export const SSO_ERROR_MESSAGES = {
   unavailable: "WorkEasy360 sign-in is unavailable right now. Please try again in a few minutes.",
   refused: "WorkEasy360 sign-in didn't complete. Please try again.",
   rate_limited: "Too many sign-in attempts. Please wait a minute and try again.",
-  not_entitled: "Your organization doesn't have WorkEasyLMS yet. An owner can add it in WorkEasy360.",
-  no_seat: "You don't have a WorkEasyLMS seat yet. Ask an administrator for one.",
+  not_entitled: "Your organization doesn't have LMS yet. An owner can add it in WorkEasy360.",
+  no_seat: "You don't have an LMS seat yet. Ask an administrator for one.",
   provider_membership_inactive: "Your membership of that organization isn't active. Ask an administrator.",
   organization_inactive: "That organization isn't active. Contact your administrator or WorkEasy360 support.",
   access_policy: "Your organization's sign-in policy didn't allow this sign-in.",
-  email_missing: "WorkEasy360 didn't share your e-mail address, which WorkEasyLMS needs.",
+  email_missing: "WorkEasy360 didn't share your e-mail address, which LMS needs.",
   email_unverified: "Verify your e-mail address in WorkEasy360, then sign in again.",
-  account_conflict: "Your e-mail address already belongs to a WorkEasyLMS account that isn't linked to this WorkEasy360 sign-in. Ask your WorkEasyLMS administrator to link your account.",
-  account_disabled: "Your WorkEasyLMS account has been deactivated. Ask an administrator.",
+  account_conflict: "Your e-mail address already belongs to an LMS account that isn't linked to this WorkEasy360 sign-in. Ask your LMS administrator to link your account.",
+  account_disabled: "Your LMS account has been deactivated. Ask an administrator.",
   membership_inactive: "Your access has ended. Ask an administrator.",
-  wrong_product: "That sign-in was meant for another product. Please try again from WorkEasyLMS.",
+  wrong_product: "That sign-in was meant for another product. Please try again from LMS.",
   wrong_organization: "You signed in to a different organization than the one you chose. Please try again.",
 };
 export const ssoErrorMessage = (code) => (code ? SSO_ERROR_MESSAGES[code] || SSO_ERROR_MESSAGES.refused : null);

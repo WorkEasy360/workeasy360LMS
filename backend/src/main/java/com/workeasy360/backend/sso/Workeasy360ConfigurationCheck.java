@@ -1,5 +1,6 @@
 package com.workeasy360.backend.sso;
 
+import com.workeasy360.backend.sso.identity.ProductRoles;
 import com.workeasy360.backend.sso.oidc.ClientKey;
 import java.net.URI;
 import java.util.ArrayList;
@@ -71,6 +72,11 @@ public class Workeasy360ConfigurationCheck implements InitializingBean {
             ClientKey.parse(ClientKey.readPem(properties.privateKeyFile(), properties.privateKey()), properties.keyId());
         } catch (IllegalArgumentException invalidKey) {
             throw new IllegalStateException("The WorkEasy360 private key cannot be used: " + invalidKey.getMessage());
+        }
+        try {
+            ProductRoles.defaultRole(properties.defaultRole());
+        } catch (IllegalArgumentException invalidRole) {
+            throw new IllegalStateException(invalidRole.getMessage());
         }
     }
 

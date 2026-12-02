@@ -16,7 +16,7 @@ Password sign-in keeps working next to it until `WORKEASY360_SSO_ONLY=true`, so 
 | `private_key_jwt` (iss = sub = client id, aud = token endpoint, 60 s, fresh `jti`) | `config/SecurityConfig.tokenClient`, `Workeasy360Provider.clientAssertion` (entitlement calls) |
 | ID token: signature by `kid` from `jwks_uri`, RS256/ES256 only; `iss` exactly `WORKEASY360_ISSUER`; `aud` = client id; `exp`/`iat`/`nbf` ±30 s; nonce; `typ` `id_token`; `jti`; `product_code`; `organization_id`; `email` + `email_verified` | `sso/oidc/IdTokenDecoderFactory` (+ Spring's nonce check), `Workeasy360OidcUserService` (launcher organization must match) |
 | Discovery from the issuer only; its `issuer` must equal the configured one; timeouts, no redirects | `sso/oidc/Workeasy360Provider`, `ProviderHttp` |
-| People linked on `(issuer, sub)` | `federated_identities` (V12), `sso/identity/Workeasy360Accounts` |
+| People linked on `(issuer, sub)` | `federated_identities` (V14), `sso/identity/Workeasy360Accounts` |
 | Authorization from organization, role and entitlement | session pinned to one organization (`Workeasy360SessionFilter`), WorkEasyLMS roles as before, `sso/entitlement/*` |
 | Own session in an httpOnly, Secure, host-only cookie; never a `.workeasy360.com` cookie | servlet session `__Host-lms_session` (`application.yml`); no token ever reaches the browser |
 | Back-channel logout: `typ` `logout+jwt`, event present, no nonce, `jti` once; shared store checked on every request; 200 (duplicates too) / 400 | `sso/backchannel/*`, tables `received_logout_tokens`, `signed_in_sessions`, `ended_sign_ins` |
@@ -67,7 +67,10 @@ product to a test organization and run a sign-in and a sign-out (steps 7 to 9) b
 | `WORKEASY360_SSO_ONLY` | | Default `false`. `true`: WorkEasy360 is the only way in (below) |
 | `WORKEASY360_AUTO_PROVISION` | | Default `true`: a first sign-in from an unlinked WorkEasy360 organization creates its WorkEasyLMS organization. `false`: refused until an operator links one |
 | `WORKEASY360_LINK_BY_VERIFIED_EMAIL` | | Default `false`: a first sign-in whose address belongs to an existing WorkEasyLMS account is refused (`account_conflict`) until an operator links that account (`w360sso link-user`, section 6). `true`: the sign-in links it itself, only inside the organization the sign-in is for, never an account linked already, and audited (section 5) |
-| `WORKEASY360_SCOPES` | | Default `openid,email,profile,organization` |
+| `WORKEASY360_SCOPES` | | Default `openid,email,profile,organization` (`organization` brings `organization_name` and `product_role`) |
+| `WORKEASY360_DEFAULT_ROLE` | | Default `learner`; `instructor` is the other choice. A new member's role when the ID token names no usable `product_role` (section 5). Anything else refuses start-up |
+| `WORKEASY360_STORE_URL` | | Default `https://store.workeasy360.com` (ADR-065). Offered when access is refused for want of LMS or a seat; empty = no link |
+| `WORKEASY360_APP_URL` | | Where the single-page app is, when not `APP_PUBLIC_URL`; the `launch_url` of `/.well-known/workeasy360-sso` |
 | `APP_PUBLIC_URL` | for local runs | Where the single-page app is. Sign-in lands on `<APP_PUBLIC_URL>/#/<route>` (production: same origin, may stay as it is) |
 | `LMS_SESSION_IDLE_TIMEOUT` | | Default `8h` |
 
@@ -142,7 +145,12 @@ the `dev`/`local` profiles (plain http) the same cookies drop the prefix and `Se
 - **Linking removes nothing.** Neither link retires the account's password or ends its sessions: existing
   authentication stays until the migration and linking are proven. `WORKEASY360_SSO_ONLY` (section 7) is what retires
   password sign-in.
-- **Roles** stay WorkEasyLMS's own (`users.role`): the ID token carries none, by design. Every permission rule
+- **Roles** are LMS's own (`users.role`). A new account's role is decided once, when it is created (ADR-078,
+  `sso/identity/ProductRoles`): the organization's creator is its administrator; anyone else gets WorkEasy360's
+  `product_role` mapped (`admin` → admin, `member`/`viewer`/`learner` → learner, `instructor` → instructor), and an
+  absent, malformed or unknown claim (including `owner`, `super_admin`, `platform`) gives `WORKEASY360_DEFAULT_ROLE`
+  (learner). A claim never grants the platform owner role and `organization_roles` is never read. A returning person
+  keeps the role an LMS administrator gave them. Every permission rule
   (`PermissionService`, tenant checks) applies unchanged, because a WorkEasy360 session runs as an ordinary
   `CurrentUser` of its organization.
 - **One person, one WorkEasyLMS organization.** WorkEasyLMS keeps one organization per account and unique addresses,
@@ -150,6 +158,43 @@ the `dev`/`local` profiles (plain http) the same cookies drop the prefix and `Se
   the other answers `account_conflict`.
 - **Accounts linked to WorkEasy360** keep the password they had, but cannot get a new one: reset links and password
   changes are refused for them.
+
+## 5a. Automatic sign-in setup: `/.well-known/workeasy360-sso` (ADR-074 section 3)
+
+`sso/web/WellKnownController` serves the document Super Admin's automatic setup reads (schema
+`workeasy360-sso/1`):
+- the product code, client id, issuer and `private_key_jwt`;
+- the launch URL (`WORKEASY360_APP_URL` / `APP_PUBLIC_URL`, else the callback's origin), the callback, the sign-out
+  return and the back-channel logout address, all on the application's own origin;
+- the **public** half of the client key (`toPublicJWK()`: no private member).
+
+With `?challenge=<8-256 URL-safe characters>` it adds a proof signed with the private key:
+- header `typ` `w360-sso-setup+jwt` and the published `kid`;
+- claims `iss` = `sub` = the client id, `aud` = `<issuer>/sso-setup` (never the token endpoint, so it can never serve as a
+  client assertion), `nonce` = the challenge, and 120 s of life.
+
+It answers 404 until sign-in is configured ("Pending Configuration"), `Cache-Control: no-store` always, and makes no
+network call. `WellKnownTest` checks it the way the platform's `evaluate_document` / `_proof_problem` do. The
+platform also requires the `kid` to be 4-64 characters of letters, digits and `. _ : -`.
+
+**In production** the gateway sends only `/api/*` to the api container, so the web image (`tools/deploy/images/web.Dockerfile`)
+passes this one path on to the compose service `api`, which is resolved per request so nginx starts even while the api is
+down. If the LMS compose project names the api service differently, or the gateway routes this path itself, change that
+line.
+
+## 5b. When WorkEasy360 ends access (integration guide section 7)
+
+- **At sign-in,** a refusal comes back to the sign-in page as `?sso_error=`. For `not_entitled` and `no_seat` the
+  message links to the WorkEasy360 Store (`WORKEASY360_STORE_URL`).
+- **During a session,** an organization-scoped request is refused with 403 `workeasy360_access_ended` and the
+  provider's `reason`. The app (`src/components/AccessEnded.js`) then shows one page instead of failing request by
+  request:
+  - what happened, in the guide's words;
+  - the Store for `not_entitled`, `expired` and `no_seat`;
+  - Try again and Sign out.
+- **A known denial never lapses into access.** `Workeasy360Entitlements` keeps it without expiry, so neither idle time
+  nor a later outage hands access back. A fresh answer replaces it, and a denial is asked again after 60 s. Only beyond
+  100,000 different denials is the least recently used one dropped, with a warning.
 
 ## 6. Operator commands
 
@@ -276,4 +321,15 @@ docker run --rm -v "$PWD/backend:/src" -w /src -e LMS_TEST_DB_URL=jdbc:postgresq
 ```
 
 Without `LMS_TEST_DB_URL` the database tests are skipped and only the configuration unit tests run (H2 cannot be used:
-see section 10).
+see section 10). These also run:
+- `ProductRoleSignInTest` and `identity/ProductRolesTest`: the `product_role` mapping, the creator, the default role,
+  and no re-sync;
+- `WellKnownTest`: the setup document and its proof;
+- `entitlement/EntitlementDenialTest`: a denial never lapses.
+
+The browser side of automatic start (the 60 s loop guard and the signed-out marker) has unit tests that need no
+installation:
+
+```
+node --test tests/unit/
+```

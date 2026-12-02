@@ -32,8 +32,8 @@ create table federated_identities (
   constraint uq_federated_identities_user unique (user_id)
 );
 
--- Bearer tokens issued before this instant are refused. Set when an existing password account is linked to a
--- WorkEasy360 identity: its password is retired and the sessions it had are ended (completion design section 5).
+-- Bearer tokens issued before this instant are refused. Set for an account created by a WorkEasy360 sign-in; linking
+-- an existing password account keeps its password and sessions (WORKEASY360_SSO_ONLY is what retires them).
 alter table users add column tokens_valid_after timestamptz;
 
 -- Back-channel logout (OpenID Connect Back-Channel Logout 1.0; WorkEasy360 ADR-069): the jti of every logout

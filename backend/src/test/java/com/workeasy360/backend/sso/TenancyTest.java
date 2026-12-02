@@ -22,6 +22,7 @@ import jakarta.servlet.http.Cookie;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -181,5 +182,51 @@ class TenancyTest extends SsoTestBase {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.token").exists())
                 .andReturn().getResponse().getContentAsString();
         return JsonPath.read(json, "$.token");
+    }
+
+    @Test
+    @DisplayName("community posts, groups, reported content and course review of one organization are invisible and untouchable from another")
+    void tenantIsolationCommunityAndReview() throws Exception {
+        UUID organizationA = UUID.randomUUID();
+        SignedIn adminA = signedIn(organizationA, uuid(), null);
+        SignedIn memberA = signedIn(organizationA, uuid(), null);
+        SignedIn adminB = signedIn(UUID.randomUUID(), uuid(), null);
+
+        String post = JsonPath.read(write(adminA, "/api/community/posts",
+                "{\"kind\":\"question\",\"title\":\"Org A only\",\"body\":\"private to A\"}", 200), "$.id");
+        String group = JsonPath.read(write(adminA, "/api/community/groups", "{\"name\":\"Org A group\",\"description\":\"A\"}", 200), "$.id");
+        write(memberA, "/api/community/posts/" + post + "/report", "{\"reason\":\"spam\"}", 200);
+        String courseId = "c-" + uuid().substring(0, 10);
+        write(adminA, "/api/courses", "{\"id\":\"" + courseId + "\",\"title\":\"Org A course\"}", 200);
+
+        assertThat(read(adminA, "/api/community/reports")).contains(post); // A sees its own report
+        assertThat(read(adminB, "/api/community/posts")).doesNotContain(post).doesNotContain("private to A");
+        assertThat(read(adminB, "/api/community/groups")).doesNotContain(group);
+        assertThat(read(adminB, "/api/community/reports")).doesNotContain(post);
+        for (String action : List.of("answered", "close", "pin", "report", "reports/dismiss")) {
+            assertThat(statusOf(adminB, "/api/community/posts/" + post + "/" + action, "{}")).as(action).isIn(403, 404);
+        }
+        assertThat(statusOf(adminB, "/api/courses/" + courseId + "/return", "{\"feedback\":\"no\"}")).isIn(403, 404, 409);
+        assertThat(read(adminA, "/api/community/posts")).contains(post); // and nothing of A changed
+    }
+
+    private String write(SignedIn person, String path, String json, int expected) throws Exception {
+        Cookie csrf = csrfCookie(person.session());
+        MvcResult result = mvc.perform(post(path).session(person.session()).cookie(csrf).header("X-XSRF-TOKEN", csrf.getValue())
+                .contentType(MediaType.APPLICATION_JSON).content(json)).andReturn();
+        assertThat(result.getResponse().getStatus()).as(path).isEqualTo(expected);
+        return result.getResponse().getContentAsString();
+    }
+
+    private int statusOf(SignedIn person, String path, String json) throws Exception {
+        Cookie csrf = csrfCookie(person.session());
+        return mvc.perform(post(path).session(person.session()).cookie(csrf).header("X-XSRF-TOKEN", csrf.getValue())
+                .contentType(MediaType.APPLICATION_JSON).content(json)).andReturn().getResponse().getStatus();
+    }
+
+    private String read(SignedIn person, String path) throws Exception {
+        MvcResult result = mvc.perform(get(path).session(person.session())).andReturn();
+        assertThat(result.getResponse().getStatus()).as(path).isEqualTo(200);
+        return result.getResponse().getContentAsString();
     }
 }

@@ -3,6 +3,7 @@ package com.workeasy360.backend.sso.oidc;
 import com.workeasy360.backend.sso.SignInErrors;
 import com.workeasy360.backend.sso.Workeasy360Principal;
 import com.workeasy360.backend.sso.entitlement.Workeasy360Entitlements;
+import com.workeasy360.backend.sso.identity.ProductRoles;
 import com.workeasy360.backend.sso.identity.Workeasy360Accounts;
 import java.util.List;
 import java.util.UUID;
@@ -117,8 +118,10 @@ public class Workeasy360OidcUserService implements OAuth2UserService<OidcUserReq
 
         Workeasy360Accounts.Linked linked;
         try {
+            // product_role (ADR-078) is read here only for a new account; organization_roles is never read.
             linked = accounts.signIn(new Workeasy360Accounts.SignInClaims(issuer, subject, organization,
-                    token.getClaimAsString("organization_name"), token.getEmail(), token.getFullName()));
+                    token.getClaimAsString("organization_name"), token.getEmail(), token.getFullName(),
+                    ProductRoles.readClaim(token.getClaim("product_role"))));
         } catch (Workeasy360Accounts.Refused refused) {
             log.warn("workeasy360.sign_in_failed code={} reason={}", refused.code(), refused.getMessage());
             throw failure(refused.code());

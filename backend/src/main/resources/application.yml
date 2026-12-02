@@ -84,6 +84,8 @@ workeasy360:
   auto-provision: ${WORKEASY360_AUTO_PROVISION:true}
   link-by-verified-email: ${WORKEASY360_LINK_BY_VERIFIED_EMAIL:false}   # off: existing accounts are linked by an operator
   app-url: ${WORKEASY360_APP_URL:${APP_PUBLIC_URL:}}   # where the single-page app is; empty = this origin
+  store-url: ${WORKEASY360_STORE_URL:https://store.workeasy360.com}   # offered when access is refused (not bought, no seat)
+  default-role: ${WORKEASY360_DEFAULT_ROLE:learner}   # a new member's role when the ID token names no usable product_role
 
 springdoc:
   swagger-ui:
