@@ -6,7 +6,6 @@ import { bus } from "./lib/events.js";
 import { hydrateMyCourses, hydrateCatalog } from "./services/courseSync.js";
 import { hydrateMyLearning } from "./services/learningSync.js";
 import { hydrateCommunity } from "./services/communitySync.js";
-import { hydrateSkills } from "./services/skillsSync.js";
 import { hydrateUsers, hydrateNotifications, hydrateSettings } from "./services/people.js";
 import "./services/realtime.js"; // live cross-panel updates: SSE stream → targeted re-hydration
 import { h, mount } from "./lib/dom.js";
@@ -30,16 +29,12 @@ import { AiCourseBuilderPage } from "./pages/AiCourseBuilder.js";
 import { ExplorePage, CourseDetailPage } from "./pages/Explore.js";
 import { MyLearningPage } from "./pages/MyLearning.js";
 import { PlayerPage } from "./pages/Player.js";
-import { JourneyPage } from "./pages/Journey.js";
-import { SkillsPage } from "./pages/Skills.js";
-import { MyProgressPage } from "./pages/MyProgress.js";
-import { CoachPage } from "./pages/Coach.js";
 import { CertificatesPage, CertificationsAdminPage, VerifyPage } from "./pages/Certificates.js";
-import { AchievementsPage, NotificationsPage } from "./pages/Achievements.js";
+import { NotificationsPage } from "./pages/Notifications.js";
 import { CommunityPage } from "./pages/Community.js";
 import { AssessmentsPage, LearnersPage } from "./pages/Instructor.js";
 import { AnalyticsPage } from "./pages/Analytics.js";
-import { PeoplePage, AutomationPage, IntegrationsPage, SettingsPage } from "./pages/Admin.js";
+import { PeoplePage, SettingsPage } from "./pages/Admin.js";
 import { PlatformOrgsPage, PlatformPlansPage, PlatformAuditPage } from "./pages/Platform.js";
 import { OrgSignupPage } from "./pages/OrgSignup.js";
 
@@ -68,39 +63,40 @@ route("/builder/ai", AiCourseBuilderPage, { roles: AUTHOR });
 route("/builder/ai/:courseId", AiCourseBuilderPage, { roles: AUTHOR });
 route("/builder/:id", CourseBuilderPage, { roles: AUTHOR });
 
-// learner
+// learner (spec 2.3): Home / My Learning (+ catalogue) / Community / My Certificates
 route("/my-learning", MyLearningPage, { roles: LEARNER });
-route("/explore", ExplorePage, { roles: LEARNER });
+route("/catalog", ExplorePage, { roles: LEARNER });
 route("/explore/:id", CourseDetailPage, { roles: ALL });
 route("/learn/:courseId/:lessonId?", PlayerPage, { roles: ALL });
-route("/journeys", JourneyPage, { roles: LEARNER });
-route("/progress", MyProgressPage, { roles: LEARNER });
-route("/coach", CoachPage, { roles: LEARNER });
-route("/achievements", AchievementsPage, { roles: LEARNER });
 route("/certificates", CertificatesPage, { roles: LEARNER });
 route("/notifications", NotificationsPage, { roles: ALL });
 
 // shared
-route("/skills", SkillsPage, { roles: ALL });
 route("/community", CommunityPage, { roles: ALL });
-route("/analytics", AnalyticsPage, { roles: AUTHOR });
+route("/reports", AnalyticsPage, { roles: AUTHOR });
 route("/verify/:id?", VerifyPage, { public: true });
 
-// instructor
-route("/assessments", AssessmentsPage, { roles: AUTHOR });
-route("/learners", LearnersPage, { roles: AUTHOR });
+// instructor (spec 2.2): My Courses → Submissions, Progress
+route("/submissions", AssessmentsPage, { roles: AUTHOR });
+route("/progress", LearnersPage, { roles: AUTHOR });
 
 // platform owner (WorkEasy360 staff)
 route("/platform", PlatformOrgsPage, { roles: ["platform"] });
 route("/platform/plans", PlatformPlansPage, { roles: ["platform"] });
 route("/platform/audit", PlatformAuditPage, { roles: ["platform"] });
 
-// admin
+// academy admin (spec 2.1)
 route("/people", PeoplePage, { roles: ["admin"] });
-route("/certifications", CertificationsAdminPage, { roles: ["admin"] });
-route("/automation", AutomationPage, { roles: ["admin"] });
-route("/integrations", IntegrationsPage, { roles: ["admin"] });
+route("/certificate-records", CertificationsAdminPage, { roles: ["admin"] });
 route("/settings", SettingsPage, { roles: ["admin"] });
+
+// Older links (bookmarks, notifications already sent) land on the screen that now owns the job.
+const MOVED = {
+  "/explore": "/catalog", "/analytics": "/reports", "/certifications": "/certificate-records", "/assessments": "/submissions",
+  "/learners": "/progress", "/automation": "/settings?tab=notifications", "/integrations": "/settings?tab=connect",
+  "/journeys": "/", "/skills": "/", "/coach": "/", "/achievements": "/certificates",
+};
+Object.entries(MOVED).forEach(([from, to]) => route(from, () => { navigate(to, { replace: true }); return null; }, { roles: ["learner", "instructor", "admin"] }));
 
 notFound(() => ({
   title: "Not found", crumbs: [{ label: "Not found" }],
@@ -123,12 +119,12 @@ function dispatch(match) {
   if (r?.opts.auth) {
     if (user) return navigate("/", { replace: true });
     showAuth();
-    if (r.opts.signup) { SignupPage($("auth-root")); document.title = "Create account · WorkEasyLMS"; return; }
-    if (r.opts.signupOrg) { OrgSignupPage($("auth-root")); document.title = "Start your organisation · WorkEasyLMS"; return; }
-    if (r.opts.forgot) { ForgotPage($("auth-root")); document.title = "Reset password · WorkEasyLMS"; return; }
-    if (r.opts.reset) { ResetPage($("auth-root"), match.params.token); document.title = "Choose a new password · WorkEasyLMS"; return; }
+    if (r.opts.signup) { SignupPage($("auth-root")); document.title = "Create LMS Account · WorkEasy360"; return; }
+    if (r.opts.signupOrg) { OrgSignupPage($("auth-root")); document.title = "Start your organisation · WorkEasy360 LMS"; return; }
+    if (r.opts.forgot) { ForgotPage($("auth-root")); document.title = "Reset password · WorkEasy360 LMS"; return; }
+    if (r.opts.reset) { ResetPage($("auth-root"), match.params.token); document.title = "Choose a new password · WorkEasy360 LMS"; return; }
     LoginPage($("auth-root"));
-    document.title = "Sign in · WorkEasyLMS";
+    document.title = "LMS Login · WorkEasy360";
     return;
   }
   if (!user && !r?.opts.public) {
@@ -143,7 +139,7 @@ function dispatch(match) {
     currentPage = page;
     showAuth();
     mount($("auth-root"), h("div", { class: "login" }, h("div", { class: "login-inner" }, [h("a", { href: "#/login", class: "small", style: "display:block;text-align:center;margin-bottom:16px" }, "← Back to sign in"), page.el])));
-    document.title = `${page.title} · WorkEasyLMS`;
+    document.title = `${page.title} · WorkEasy360 LMS`;
     return;
   }
 
@@ -209,7 +205,7 @@ function hydrateIfAuthor() {
   if (!u || !isBackendOnline()) return;
   // Courses first so enrollment/progress rows can be keyed to real lessons/blocks, then the rest in parallel.
   const courses = u.role === "learner" ? hydrateCatalog() : hydrateMyCourses();
-  const tasks = [courses.then(() => hydrateMyLearning()).then(() => hydrateSkills()), hydrateCommunity(), hydrateUsers(), hydrateNotifications(), hydrateSettings()];
+  const tasks = [courses.then(() => hydrateMyLearning()), hydrateCommunity(), hydrateUsers(), hydrateNotifications(), hydrateSettings()];
   Promise.all(tasks).then(() => {
     if (getUser()?.id !== u.id) return; // the person signed out (or switched account) while this hydration was in flight
     // Re-render list-style pages so freshly pulled data shows up. Interactive pages are left alone: a re-render
@@ -220,7 +216,7 @@ function hydrateIfAuthor() {
     // …and never re-mount under someone who is already typing: it would discard their input.
     const a = document.activeElement;
     const typing = !!a && !!a.closest?.("#main") && (a.isContentEditable || (/^(INPUT|TEXTAREA)$/.test(a.tagName) && !!a.value));
-    if (!typing && !/^\/(learn\/|builder\/|analytics|progress|coach|explore\/[^/]+)/.test(currentRoute().path)) refreshRoute();
+    if (!typing && !/^\/(learn\/|builder\/|reports|explore\/[^/]+)/.test(currentRoute().path)) refreshRoute();
   });
 }
 bus.on("session", hydrateIfAuthor);

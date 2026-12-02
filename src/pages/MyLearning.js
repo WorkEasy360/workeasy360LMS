@@ -22,7 +22,7 @@ export function MyLearningPage(ctx) {
     };
   };
   let groups = compute();
-  let tab = groups.active.length ? "active" : groups.todo.length ? "todo" : "done";
+  let tab = ["active", "todo", "done", "purchased"].includes(ctx.query.tab) ? ctx.query.tab : groups.active.length ? "active" : groups.todo.length ? "todo" : "done";
   const list = h("div");
   const tabHost = h("div");
   const empties = {
@@ -38,14 +38,14 @@ export function MyLearningPage(ctx) {
         const due = x.e.dueAt && x.p.status !== "completed" ? Badge(`Due ${new Date(x.e.dueAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`, "warning", "clock") : x.e.source === "PURCHASE" ? Badge("Purchased", "success", "check") : null;
         return CourseCard({ course: x.course, href: x.p.status === "completed" ? `/explore/${x.course.id}` : `/learn/${x.course.id}${x.next ? "/" + x.next.id : ""}`, progress: x.p.pct, badge: due });
       }))
-      : Card(EmptyState({ icon: empties[tab][0], title: empties[tab][1], description: empties[tab][2], action: Button({ label: "Explore courses", variant: "primary", href: "/explore" }) })));
+      : Card(EmptyState({ icon: empties[tab][0], title: empties[tab][1], description: empties[tab][2], action: Button({ label: "Browse available courses", variant: "primary", href: "/catalog" }) })));
   };
   const paintTabs = () => tabHost.replaceChildren(
     Tabs({ tabs: [{ id: "active", label: "In progress", count: groups.active.length }, { id: "todo", label: "Not started", count: groups.todo.length }, { id: "done", label: "Completed", count: groups.done.length }, { id: "purchased", label: "Purchased", count: groups.purchased.length }], active: tab, onChange: (t) => { tab = t; draw(); }, label: "Learning status" }));
   draw();
   paintTabs();
   const el = h("div", { class: "stack-lg" }, [
-    PageHeader({ title: "My learning", sub: "Everything you've started, been assigned or finished.", actions: [GuideButton("first-lesson"), Button({ label: "Explore", icon: "compass", href: "/explore" })] }),
+    PageHeader({ title: "My Learning", sub: "Your enrolled courses — assigned, started or finished. Due dates and access periods are shown on each course.", actions: [GuideButton("first-lesson"), Button({ label: "Available catalogue", icon: "book-open", variant: "primary", href: "/catalog" })] }),
     tabHost,
     list,
   ]);
@@ -53,5 +53,5 @@ export function MyLearningPage(ctx) {
     if (!list.isConnected) return;
     groups = compute(); draw(); paintTabs();
   }));
-  return { title: "My learning", crumbs: [{ label: "My Learning" }], el };
+  return { title: "My Learning", crumbs: [{ label: "My Learning" }], el };
 }

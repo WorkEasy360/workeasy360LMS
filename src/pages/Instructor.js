@@ -28,7 +28,7 @@ export function AssessmentsPage(ctx) {
       return { c, l, attempts: l.type === "quiz" ? scores.length : subs.length, avg: scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : null, pending: subs.filter((s) => s.status === "submitted").length };
     }));
     host.replaceChildren(
-      PageHeader({ title: "Assessments", sub: "Every quiz and assignment across your courses.", actions: [Button({ label: "Open Course Builder", icon: "layers", href: "/courses" })] }),
+      PageHeader({ title: "Submissions", sub: "Quizzes and assignments across the courses you teach, and what is waiting for your review.", actions: [Button({ label: "My Courses", icon: "course-box", href: "/courses" })] }),
       rows.length
         ? h("div", { class: "card table-wrap" }, h("table", { class: "table" }, [
           h("thead", {}, h("tr", {}, ["Assessment", "Course", "Type", "Content", "Responses", "Result", ""].map((t) => h("th", {}, t)))),
@@ -45,7 +45,7 @@ export function AssessmentsPage(ctx) {
   draw();
   hydrateCourseEnrollments().then(() => host.isConnected && draw());
   ["sync:learning", "data:courses"].forEach((ev) => bus.on(ev, () => host.isConnected && hydrateCourseEnrollments().then(() => host.isConnected && draw())));
-  return { title: "Assessments", crumbs: [{ label: "Assessments" }], el: host };
+  return { title: "Submissions", crumbs: [{ label: "My Courses", href: "/courses" }, { label: "Submissions" }], el: host };
 }
 
 export function LearnersPage(ctx) {
@@ -66,7 +66,7 @@ export function LearnersPage(ctx) {
     }).filter((p) => p.u?.role === "learner").sort((a, b) => b.atRisk - a.atRisk || a.avg - b.avg);
 
     host.replaceChildren(
-      PageHeader({ title: "Learners", sub: "Who's learning, who's stuck, and what's waiting for feedback." }),
+      PageHeader({ title: "Progress", sub: "Learner progress in your assigned courses: who is on track, who is stuck, and what is waiting for feedback." }),
       h("div", { class: "grid grid-3" }, [StatCard({ label: "Learners", value: people.length, icon: "users" }), StatCard({ label: "At risk", value: people.filter((p) => p.atRisk).length, icon: "alert", tone: people.some((p) => p.atRisk) ? "warning" : "", foot: "Inactive for a week and under 60%" }), StatCard({ label: "Awaiting review", value: reviews.length, icon: "upload", tone: reviews.length ? "warning" : "success" })]),
       h("section", {}, [SectionTitle("Assignments awaiting review"), reviews.length
         ? Card(reviews.map((r) => h("div", { class: "list-row" }, [Avatar(r.user), h("div", { class: "grow" }, [h("div", { class: "strong" }, `${r.user.name} — ${r.lesson?.title}`), h("div", { class: "small muted" }, `${courseTitle(r.course)} · submitted ${timeAgo(r.submission.at)}`)]), Button({ label: "Review", variant: "primary", size: "sm", onClick: () => openReview(r) })])), { pad: false, cls: "list-card" })
@@ -96,5 +96,5 @@ export function LearnersPage(ctx) {
   draw();
   hydrateCourseEnrollments().then(() => host.isConnected && draw());
   bus.on("sync:learning", () => host.isConnected && hydrateCourseEnrollments().then(() => host.isConnected && draw()));
-  return { title: "Learners", crumbs: [{ label: "Learners" }], el: host };
+  return { title: "Progress", crumbs: [{ label: "Progress" }], el: host };
 }

@@ -73,5 +73,45 @@ export function toggleMembership(groupId, userId) {
   bg("group membership", api.toggleGroupMembership(groupId));
 }
 
+/** The question's author or staff marks it answered (or reopens it). */
+export function toggleAnswered(postId) {
+  const p = postById(postId);
+  p.answered = !p.answered;
+  save("posts");
+  bg("answered", api.markAnswered(postId));
+}
+/** Staff close a thread to new replies (or reopen it). */
+export function toggleClosed(postId) {
+  const p = postById(postId);
+  p.closed = !p.closed;
+  save("posts");
+  bg("close", api.closePost(postId));
+}
+/** Report someone else's post to the academy's moderators. Needs the server: reports are shared with moderators. */
+export async function reportPost(postId, reason) {
+  if (!isBackendOnline()) throw new Error("Reporting needs a connection to the server.");
+  await api.reportPost(postId, reason);
+}
+/** Moderators: open reports [{postId, count, reasons, lastAt}]. Offline there is nothing shared to review. */
+export async function openReports() {
+  if (!isBackendOnline()) return [];
+  return api.communityReports();
+}
+export async function dismissReports(postId) { await api.dismissReports(postId); }
+
+/** Academy admins create a group with a stated audience (academy-wide). */
+export async function createGroup({ name, description }) {
+  if (isBackendOnline()) {
+    const g = await api.createGroup({ name, description });
+    load("groups").push({ id: g.id, name: g.name, description: g.description, hue: g.hue, members: g.members || [] });
+  } else {
+    load("groups").push({ id: uid("g"), name, description, hue: 160, members: [] });
+  }
+  save("groups");
+}
+
+/** Questions still waiting for an answer: not marked answered and no instructor/admin reply yet. */
+export const isUnanswered = (p) => p.kind === "question" && !p.answered && !hasExpertAnswer(p);
+
 export const totalReactions = (p) => Object.values(p.reactions).reduce((n, a) => n + a.length, 0);
 export const hasExpertAnswer = (p) => p.comments.some((c) => userById(c.authorId)?.role === "instructor" || userById(c.authorId)?.role === "admin");

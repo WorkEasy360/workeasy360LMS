@@ -36,7 +36,7 @@ export function CheckoutPage(ctx) {
       [order, status] = await Promise.all([getOrder(ctx.params.orderId), paymentsStatus()]);
     } catch (err) {
       body.dataset.checkout = "error";
-      body.replaceChildren(ErrorState({ title: err.status === 403 ? "That order isn't yours" : "Order not found", description: err.message, onRetry: () => navigate("/explore") }));
+      body.replaceChildren(ErrorState({ title: err.status === 403 ? "That order isn't yours" : "Order not found", description: err.message, onRetry: () => navigate("/catalog") }));
       return;
     }
     body.dataset.checkout = order.status.toLowerCase();
@@ -82,5 +82,5 @@ export function CheckoutPage(ctx) {
 
   body.replaceChildren(LoadingState("Loading your order…"));
   draw();
-  return { title: "Checkout", crumbs: [{ label: "Explore", href: "/explore" }, { label: "Checkout" }], el: h("div", { class: "stack-lg" }, [PageHeader({ title: "Checkout", sub: "Complete your purchase to unlock the course." }), body]) };
+  return { title: "Checkout", crumbs: [{ label: "Courses", href: "/catalog" }, { label: "Checkout" }], el: h("div", { class: "stack-lg" }, [PageHeader({ title: "Checkout", sub: "Complete your purchase to unlock the course." }), body]) };
 }

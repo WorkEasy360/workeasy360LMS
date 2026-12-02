@@ -40,10 +40,10 @@ body.guide-open .dash-cols { grid-template-columns: minmax(0, 1fr); }
 .builder { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .builder-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 12px var(--s-5); background: var(--c-surface); border-bottom: 1px solid var(--c-border); }
 .builder-bar-title { display: flex; align-items: center; gap: 10px; flex: 1 1 340px; min-width: 0; }
-.builder-title { min-height: 44px !important; font-size: 18px !important; border-color: transparent !important; background: var(--c-hover) !important; }
+.builder-title { min-height: 46px !important; font-size: 20px !important; border-color: transparent !important; background: var(--c-hover) !important; }
 .builder-title:hover { background: var(--c-subtle) !important; }
 .builder-title:focus-visible { background: #fff !important; border-color: var(--c-primary) !important; }
-.builder-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(280px, 340px) minmax(0, 1fr); }
+.builder-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(300px, 380px) minmax(0, 1fr); }
 .builder-body.is-preview { grid-template-columns: minmax(0, 1fr); }
 .outline { overflow-y: auto; padding: var(--s-4); border-right: 1px solid var(--c-border); background: var(--c-surface-2); }
 .outline-item { display: flex; align-items: center; gap: 10px; width: 100%; border: 1px solid transparent; background: none; padding: 10px 12px; border-radius: 10px; cursor: pointer; text-align: left; font-size: var(--fs-sm); }
@@ -54,7 +54,7 @@ body.guide-open .dash-cols { grid-template-columns: minmax(0, 1fr); }
 .mod.drop-before { box-shadow: 0 -3px 0 0 var(--c-primary); }
 .mod.drop-into { outline: 2px dashed var(--c-primary); outline-offset: -2px; }
 .mod-head { display: flex; align-items: center; gap: 2px; padding: 6px 6px 6px 4px; }
-.mod-title { flex: 1; min-width: 0; border: 1px solid transparent; background: transparent; padding: 6px 8px; border-radius: 8px; font-weight: 700; font-size: var(--fs-sm); }
+.mod-title { flex: 1; min-width: 0; border: 1px solid transparent; background: transparent; padding: 6px 8px; border-radius: 8px; font-weight: 700; font-size: var(--fs-md); }
 .mod-title:hover { background: var(--c-hover); }
 .mod-title:focus { outline: none; background: #fff; border-color: var(--c-primary); box-shadow: 0 0 0 3px rgba(var(--c-primary-rgb), 0.18); }
 .grip { color: var(--c-placeholder); cursor: grab; display: inline-flex; padding: 0 2px; }
@@ -64,9 +64,14 @@ body.guide-open .dash-cols { grid-template-columns: minmax(0, 1fr); }
 .lesson-item.is-selected { background: var(--c-primary-soft); }
 .lesson-item.drop-before::before, .lesson-item.drop-after::after { content: ""; position: absolute; left: 6px; right: 6px; height: 3px; border-radius: 3px; background: var(--c-primary); }
 .lesson-item.drop-before::before { top: -2px; } .lesson-item.drop-after::after { bottom: -2px; }
-.lesson-btn { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; border: 0; background: none; padding: 8px 6px; text-align: left; cursor: pointer; font-size: var(--fs-sm); font-weight: 550; color: var(--c-text-2); }
+.lesson-btn { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; border: 0; background: none; padding: 9px 6px; text-align: left; cursor: pointer; font-size: var(--fs-md); font-weight: 550; color: var(--c-text-2); }
 .lesson-item.is-selected .lesson-btn { color: var(--c-primary-ink); font-weight: 650; }
 .mod-foot { display: flex; align-items: center; gap: 0; padding: 4px 6px 8px; }
+/* the outline reads at body size: module and lesson names, its buttons and the "Modules" label */
+.outline .outline-item { font-size: var(--fs-md); }
+.outline .btn-sm { min-height: 36px; font-size: var(--fs-sm); }
+.outline .eyebrow { font-size: 14.5px; }
+.lesson-btn .icon { width: 18px; height: 18px; }
 .canvas { overflow-y: auto; padding: var(--s-6) var(--s-5) var(--s-8); background: var(--c-bg); }
 .canvas-inner { max-width: 820px; margin: 0 auto; }
 .lesson-title-input { font-weight: 650; }

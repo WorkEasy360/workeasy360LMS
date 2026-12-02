@@ -22,8 +22,11 @@ public class CommunityService {
     private final UserRepo users;
     private final CourseRepo courses;
     private final LessonRepo lessons;
+    private final PostReportRepo reports;
+    private final AuditService audit;
 
-    public CommunityService(PostRepo posts, CommentRepo comments, ReactionRepo reactions, GroupRepo groups, GroupMemberRepo groupMembers, NotificationService notifications, UserRepo users, CourseRepo courses, LessonRepo lessons) {
+    public CommunityService(PostRepo posts, CommentRepo comments, ReactionRepo reactions, GroupRepo groups, GroupMemberRepo groupMembers, NotificationService notifications, UserRepo users, CourseRepo courses, LessonRepo lessons, PostReportRepo reports, AuditService audit) {
+        this.reports = reports; this.audit = audit;
         this.posts = posts; this.comments = comments; this.reactions = reactions; this.groups = groups; this.groupMembers = groupMembers; this.notifications = notifications; this.users = users; this.courses = courses; this.lessons = lessons;
     }
 
@@ -77,6 +80,7 @@ public class CommunityService {
 
     public Comment addComment(String orgId, String id, String postId, String authorId, String body, String parentId) {
         Post post = getPost(orgId, postId);
+        if (Boolean.TRUE.equals(post.getClosed())) throw ApiException.badRequest("This thread is closed to new replies.");
         if (id != null && !id.isBlank()) {
             var existing = comments.findById(id); // same id-collision rules as posts
             if (existing.isPresent()) {
@@ -137,5 +141,74 @@ public class CommunityService {
         var key = new GroupMember.Key(groupId, userId);
         if (groupMembers.existsById(key)) groupMembers.deleteById(key);
         else groupMembers.save(GroupMember.builder().groupId(groupId).userId(userId).build());
+    }
+
+    // ---------- question workflow & moderation (development note §7.2–7.3) ----------
+    private static boolean isStaff(com.workeasy360.backend.security.CurrentUser u) { return u.getRole() != Role.LEARNER; }
+
+    /** The question's author or an instructor/admin marks it answered (or reopens it). */
+    public Post toggleAnswered(com.workeasy360.backend.security.CurrentUser user, String postId) {
+        Post p = getPost(user.getOrgId(), postId);
+        if (!isStaff(user) && !p.getAuthorId().equals(user.getId())) throw ApiException.forbidden("Only the person who asked, or an instructor, can mark this answered");
+        p.setAnswered(!Boolean.TRUE.equals(p.getAnswered()));
+        audit.record(user.getId(), user.getOrgId(), "community.answered", postId + " -> " + p.getAnswered());
+        return posts.save(p);
+    }
+
+    /** Moderators close a thread to new replies, or reopen it. */
+    public Post toggleClosed(com.workeasy360.backend.security.CurrentUser user, String postId) {
+        if (!isStaff(user)) throw ApiException.forbidden("Only instructors and admins can close discussions");
+        Post p = getPost(user.getOrgId(), postId);
+        p.setClosed(!Boolean.TRUE.equals(p.getClosed()));
+        audit.record(user.getId(), user.getOrgId(), "community.close", postId + " -> " + (p.getClosed() ? "closed" : "reopened"));
+        return posts.save(p);
+    }
+
+    /** A member reports someone else's post for moderator review; repeating an open report is a no-op. */
+    public void report(com.workeasy360.backend.security.CurrentUser user, String postId, String reason) {
+        Post p = getPost(user.getOrgId(), postId);
+        if (p.getAuthorId().equals(user.getId())) throw ApiException.badRequest("You can't report your own post.");
+        if (reports.existsByPostIdAndReporterIdAndResolvedAtIsNull(postId, user.getId())) return;
+        String r = reason == null ? "" : reason.trim();
+        if (r.length() > 500) r = r.substring(0, 500);
+        reports.save(PostReport.builder().postId(postId).reporterId(user.getId()).orgId(user.getOrgId()).reason(r.isEmpty() ? null : r).build());
+    }
+
+    public record ReportSummary(String postId, int count, List<String> reasons, java.time.Instant lastAt) {}
+
+    /** Open reports in the caller's organization, one row per reported post (moderators only). Reporter identities stay private. */
+    public List<ReportSummary> openReports(com.workeasy360.backend.security.CurrentUser user) {
+        if (!isStaff(user)) throw ApiException.forbidden("Only instructors and admins can review reported content");
+        java.util.Map<String, List<PostReport>> byPost = new java.util.LinkedHashMap<>();
+        for (PostReport r : reports.findByOrgIdAndResolvedAtIsNull(user.getOrgId())) byPost.computeIfAbsent(r.getPostId(), k -> new java.util.ArrayList<>()).add(r);
+        return byPost.entrySet().stream().map(e -> new ReportSummary(e.getKey(), e.getValue().size(),
+                        e.getValue().stream().map(PostReport::getReason).filter(java.util.Objects::nonNull).distinct().toList(),
+                        e.getValue().stream().map(PostReport::getCreatedAt).max(Comparator.naturalOrder()).orElse(null)))
+                .sorted(Comparator.comparing(ReportSummary::lastAt, Comparator.nullsLast(Comparator.reverseOrder()))).toList();
+    }
+
+    /** A moderator reviewed the reports on a post and keeps it (closing it is a separate decision). */
+    public void dismissReports(com.workeasy360.backend.security.CurrentUser user, String postId) {
+        if (!isStaff(user)) throw ApiException.forbidden("Only instructors and admins can review reported content");
+        getPost(user.getOrgId(), postId);
+        java.time.Instant now = java.time.Instant.now();
+        List<PostReport> open = reports.findByPostIdAndResolvedAtIsNull(postId);
+        open.forEach(r -> { r.setResolvedAt(now); r.setResolvedBy(user.getId()); });
+        reports.saveAll(open);
+        audit.record(user.getId(), user.getOrgId(), "community.reports.resolve", postId + " (" + open.size() + " report(s))");
+    }
+
+    /** Academy admins create academy-wide groups; the creator joins it. */
+    public Group createGroup(com.workeasy360.backend.security.CurrentUser user, String name, String description) {
+        if (user.getRole() != Role.ADMIN) throw ApiException.forbidden("Only academy admins can create community groups");
+        String n = name == null ? "" : name.trim();
+        if (n.length() < 2 || n.length() > 160) throw ApiException.badRequest("Give the group a name of 2 to 160 characters.");
+        String d = description == null ? "" : description.trim();
+        if (d.length() > 500) throw ApiException.badRequest("Keep the description under 500 characters.");
+        int[] hues = {250, 205, 18, 330, 160, 285, 38, 178};
+        Group g = groups.save(Group.builder().name(n).description(d).hue(hues[Math.floorMod(n.hashCode(), hues.length)]).orgId(user.getOrgId()).build());
+        groupMembers.save(GroupMember.builder().groupId(g.getId()).userId(user.getId()).build());
+        audit.record(user.getId(), user.getOrgId(), "community.group.create", g.getId() + " " + n);
+        return g;
     }
 }

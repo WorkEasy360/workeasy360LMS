@@ -1,5 +1,5 @@
 // Course Builder: visual editor — outline (modules / lessons) + canvas (details, lesson blocks, quiz, assignment) + learner preview.
-import { h, debounce, announce, pluralize } from "../lib/dom.js";
+import { h, debounce, announce, pluralize, fmtDate } from "../lib/dom.js";
 import { icon as ico } from "../lib/icons.js";
 import { load } from "../lib/store.js";
 import { bus } from "../lib/events.js";
@@ -10,6 +10,7 @@ import { Badge, StatusBadge } from "../components/Badge.js";
 import { EmptyState, ErrorState } from "../components/States.js";
 import { openModal, confirmDialog, toast } from "../components/Overlay.js";
 import { Cover } from "../components/Domain.js";
+import { sceneFor } from "../components/CoverArt.js";
 import { GuideButton } from "../components/GuideButton.js";
 import { QuizRunner } from "../quiz/QuizRunner.js";
 import { QuestionEditor } from "../builder/QuestionEditor.js";
@@ -19,12 +20,15 @@ import { BLOCK_TYPES, newBlock, renderBlocks, chooseVideo } from "../builder/blo
 import { CURRENCIES } from "../services/pricing.js";
 import { can } from "../services/permissions.js";
 import { videoOf, COMPLETION_RULES } from "../services/videos.js";
-import { users } from "../services/people.js";
+import { users, userById } from "../services/people.js";
+import { enrolledUsers } from "../services/enrollments.js";
+import { courseProgress } from "../services/learning.js";
+import { Progress } from "../components/Progress.js";
+
 import { navigate } from "../router.js";
 import {
   getCourse, mutate, setTitle, addModule, addLesson, removeModule, removeLesson, moveModule, moveLesson, duplicateLesson, findLesson, moduleOfLesson,
-  publishReadiness, publishCourse, unpublishCourse, archiveCourse, restoreCourse, assignInstructor, setVisibility, courseTitle, lessonsOf, courseMinutes, LESSON_TYPES, COVER_ICONS, CATEGORIES, LEVELS,
-} from "../services/courses.js";
+  publishReadiness, publishCourse, unpublishCourse, archiveCourse, restoreCourse, assignInstructor, setVisibility, courseTitle, lessonsOf, courseMinutes, LESSON_TYPES, COVER_ICONS, CATEGORIES, LEVELS, certValidityLabel, academyCertDefault } from "../services/courses.js";
 
 export function CourseBuilderPage(ctx) {
   const course = getCourse(ctx.params.id);
@@ -299,8 +303,15 @@ export function CourseBuilderPage(ctx) {
     const coverHolder = h("div", { style: "width:100%" });
     const paintCover = () => coverHolder.replaceChildren(Cover(course, 120, 44));
     paintCover();
-    const iconGrid = h("div", { class: "icon-grid", role: "radiogroup", "aria-label": "Cover icon" }, COVER_ICONS.map((n) =>
-      h("button", { class: ["icon-pick", course.cover.icon === n && "is-on"], type: "button", role: "radio", "aria-checked": String(course.cover.icon === n), "aria-label": n, onclick: () => { course.cover.icon = n; commit(); paintCover(); iconGrid.querySelectorAll(".icon-pick").forEach((b) => { const on = b.getAttribute("aria-label") === n; b.classList.toggle("is-on", on); b.setAttribute("aria-checked", String(on)); }); } }, ico(n, 20))));
+    // Cover pictures: one representative icon per illustrated scene (see components/CoverArt.js).
+    const SCENES = [["chart", "Laptop & growth chart"], ["layers", "Laptop & dashboard"], ["zap", "AI chip"], ["rocket", "Growth chart"], ["users", "Team summit"], ["message", "Handshake"]];
+    const sceneGrid = h("div", { class: "scene-grid", role: "radiogroup", "aria-label": "Cover picture" }, SCENES.map(([n, label]) => {
+      const on = sceneFor(course.cover) === sceneFor({ icon: n });
+      return h("button", { class: ["scene-pick", on && "is-on"], type: "button", role: "radio", "aria-checked": String(on), "aria-label": label, title: label, onclick: () => {
+        course.cover.icon = n; commit(); paintCover();
+        sceneGrid.querySelectorAll(".scene-pick").forEach((b) => { const sel = b.getAttribute("aria-label") === label; b.classList.toggle("is-on", sel); b.setAttribute("aria-checked", String(sel)); });
+      } }, Cover({ cover: { icon: n } }, 46));
+    }));
     const empty = !course.modules.length;
     return h("div", { class: "canvas-inner stack-lg" }, [
       h("div", {}, [h("h2", {}, "Course details"), h("p", { class: "muted small" }, "The basics learners see in the catalog.")]),
@@ -311,12 +322,13 @@ export function CourseBuilderPage(ctx) {
           Field({ label: "Category", control: Select({ options: CATEGORIES, value: course.category, onChange: (v) => { course.category = v; commit(); } }) }),
           Field({ label: "Level", control: Select({ options: LEVELS, value: course.level, onChange: (v) => { course.level = v; commit(); } }) }),
         ]),
-        Field({ label: "Cover", control: h("div", { class: "stack-sm" }, [coverHolder, iconGrid, h("label", { class: "row-sm small" }, ["Colour", h("input", { type: "range", min: "0", max: "359", value: course.cover.hue, "aria-label": "Cover colour", style: "flex:1;accent-color:var(--c-primary)", oninput: (e) => { course.cover.hue = +e.target.value; commit(); paintCover(); } })])]) }),
+        Field({ label: "Cover", hint: "Optional. Pick the picture shown on course cards and in the catalogue.", control: h("div", { class: "stack-sm" }, [coverHolder, sceneGrid]) }),
       ]),
       courseSkillsCard(),
-      h("div", { class: "card card-pad stack" }, [
+      h("div", { class: "card card-pad stack", id: "course-settings" }, [
+        h("div", {}, [h("h3", {}, "Course settings"), h("p", { class: "muted small" }, "Sequence, certificate and access. Values inherited from the academy are labelled.")]),
         h("label", { class: "row-between" }, [h("span", {}, [h("strong", { class: "small" }, "Lessons unlock in order"), h("span", { class: "hint", style: "display:block" }, "Learners must finish each lesson before the next.")]), Switch({ checked: course.sequential, label: "Sequential lessons", onChange: (v) => { course.sequential = v; commit(); } })]),
-        Field({ label: "Certificate validity", control: Select({ options: [{ value: "0", label: "Never expires" }, { value: "6", label: "6 months" }, { value: "12", label: "12 months" }, { value: "24", label: "24 months" }], value: String(course.certExpiryMonths || 0), onChange: (v) => { course.certExpiryMonths = +v; commit(); } }) }),
+        Field({ label: "Certificate validity", hint: `How long the completion certificate stays valid — not how long the learner can access the course. Academy default: ${certValidityLabel(academyCertDefault())}.`, control: Select({ options: ["0", "6", "12", "24"].map((v) => ({ value: v, label: `${certValidityLabel(v)}${+v === academyCertDefault() ? " (academy default)" : ""}` })), value: String(course.certExpiryMonths || 0), onChange: (v) => { course.certExpiryMonths = +v; commit(); }, attrs: { "data-builder-cert-validity": "" } }) }),
         Field({ label: "Price", hint: "0 = free. A paid course stays locked for learners until they purchase it (or an instructor assigns it).", control: h("div", { class: "row" }, [
           Input({ type: "number", min: "0", step: "1", value: String((course.price || 0) / 100), "aria-label": "Price", "data-course-price": "", style: "max-width:160px", oninput: (e) => { course.price = Math.max(0, Math.round((+e.target.value || 0) * 100)); commit(); } }),
           Select({ options: CURRENCIES, value: course.currency || "INR", onChange: (v) => { course.currency = v; commit(); }, attrs: { "aria-label": "Currency", style: "width:auto" } }),
@@ -507,7 +519,31 @@ export function CourseBuilderPage(ctx) {
     else { bodyEl.classList.remove("is-preview"); drawOutline(); drawCanvas(); }
   }
 
-  const root = h("div", { class: "builder" }, [bar, bodyEl]);
+  // Course workspace tabs (spec 4.1): Overview / Curriculum / Learners / Discussion / Settings.
+  const wsTab = (id, label, icon, onClick) => h("button", { class: "ws-tab", type: "button", "data-ws-tab": id, onclick: onClick }, [ico(icon, 16), label]);
+  const wsTabs = h("nav", { class: "ws-tabs", "aria-label": "Course workspace" }, [
+    wsTab("overview", "Overview", "info", () => { if (mode === "preview") togglePreview(); select({ kind: "details" }); }),
+    wsTab("curriculum", "Curriculum", "layers", () => { if (mode === "preview") togglePreview(); const first = course.modules.flatMap((m) => m.lessons)[0]; if (first) select({ kind: "lesson", id: first.id }); else { select({ kind: "details" }); toast("Use “Add module” in the outline to start the curriculum", { type: "info" }); } }),
+    wsTab("learners", "Learners", "users", () => learnersPanel()),
+    wsTab("discussion", "Discussion", "chats", () => navigate(`/community?course=${course.id}`)),
+    wsTab("settings", "Settings", "settings", () => { if (mode === "preview") togglePreview(); select({ kind: "details" }); setTimeout(() => canvasEl.querySelector("#course-settings")?.scrollIntoView({ block: "start" }), 30); }),
+  ]);
+  function learnersPanel() {
+    const es = enrolledUsers(course.id);
+    openModal({
+      title: `Learners · ${courseTitle(course)}`, size: "lg",
+      content: es.length ? h("div", {}, es.map((e) => {
+        const u = userById(e.userId), p = courseProgress(e.userId, course.id);
+        return h("div", { class: "list-row" }, [
+          h("div", { class: "grow" }, [h("div", { class: "strong small" }, u?.name || "Former member"), h("div", { class: "xs muted" }, [`Enrolled ${e.startedAt ? fmtDate(e.startedAt) : "—"}`, e.dueAt ? ` · due ${fmtDate(e.dueAt)}` : "", e.completedAt ? ` · completed ${fmtDate(e.completedAt)}` : ""].join(""))]),
+          h("div", { style: "width:160px" }, Progress(p.pct, { size: "sm", label: `${u?.name} progress` })), h("span", { class: "small strong", style: "width:44px;text-align:right" }, `${p.pct}%`),
+        ]);
+      })) : EmptyState({ icon: "users", title: "No learners yet", description: "Enrol learners or teams from Courses → Learners, or from People → Teams." }),
+      footer: (close) => [Button({ label: "Close", onClick: close }), Button({ label: "Manage enrolments", variant: "primary", onClick: () => { close(); navigate("/courses"); } })],
+    });
+  }
+
+  const root = h("div", { class: "builder" }, [bar, wsTabs, bodyEl]);
   refreshBar();
   drawBody();
 

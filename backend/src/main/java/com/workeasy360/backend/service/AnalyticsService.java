@@ -188,7 +188,8 @@ public class AnalyticsService {
         int progressing = (int) es.stream().filter(e -> e.getCompletedAt() == null && !completed.getOrDefault(e.getUserId() + ":" + e.getCourseId(), Set.of()).isEmpty()).count();
         Set<String> certKeys = d.certs.stream().filter(c -> !Boolean.TRUE.equals(c.getRevoked())).map(c -> c.getUserId() + ":" + c.getCourseId()).collect(Collectors.toSet());
         int certified = (int) es.stream().filter(e -> certKeys.contains(e.getUserId() + ":" + e.getCourseId())).count();
-        return List.of(new FunnelStage("Enrolled", enrolled, 100), new FunnelStage("Started", started, pct(started, enrolled)),
+        // An empty cohort has no percentages to show: every stage is 0, never "Enrolled 100%".
+        return List.of(new FunnelStage("Enrolled", enrolled, enrolled == 0 ? 0 : 100), new FunnelStage("Started", started, pct(started, enrolled)),
                 new FunnelStage("Progressing", progressing + completedN, pct(progressing + completedN, enrolled)), new FunnelStage("Completed", completedN, pct(completedN, enrolled)),
                 new FunnelStage("Certified", certified, pct(certified, enrolled)));
     }

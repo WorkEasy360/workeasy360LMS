@@ -95,7 +95,8 @@ async function pushCourse(courseId) {
   }
 
   if (STATUS_TO_SERVER[course.status] && remote.status !== STATUS_TO_SERVER[course.status]) {
-    if (course.status === "published") await api.publishCourse(courseId).catch(() => {});
+    // "Submit for review" uses the publish endpoint too: the server decides (an instructor without publish rights → IN_REVIEW).
+    if (course.status === "published" || course.status === "in_review") await api.publishCourse(courseId).catch(() => {});
     else if (course.status === "archived") await api.archiveCourse(courseId).catch(() => {});
     else if (course.status === "draft") await api.unpublishCourse(courseId).catch(() => {});
   }

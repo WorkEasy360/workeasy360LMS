@@ -29,10 +29,12 @@ public class CertificateController {
         return service.view(c);
     }
 
+    public record RevokeRequest(String reason) {}
+
     @PostMapping("/{id}/revoke")
-    public void revoke(@AuthenticationPrincipal CurrentUser user, @PathVariable String id) {
+    public void revoke(@AuthenticationPrincipal CurrentUser user, @PathVariable String id, @RequestBody(required = false) RevokeRequest req) {
         if (!perm.isAdmin(user)) throw ApiException.forbidden("Only an admin can revoke a certificate");
-        service.revoke(user, id);
+        service.revoke(user, id, req == null ? null : req.reason());
     }
 
     @PostMapping("/{id}/renew")

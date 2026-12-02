@@ -380,13 +380,13 @@ export function makeSeed() {
     { id: id("n"), userId: "u-maya", kind: "due", title: "Security Awareness 2026 is due in 6 days", body: "About 26 minutes to complete.", href: "/learn/c-sec", at: now - 3 * 3600000, read: false },
     { id: id("n"), userId: "u-maya", kind: "reply", title: "Omar replied to your discussion", body: "\"Same — plus I sort by 'no next step' first.\"", href: "/community", at: now - 48 * 3600000, read: false },
     { id: id("n"), userId: "u-maya", kind: "achievement", title: "You earned the Sales Foundations certificate", body: "Nice work — it's ready to share.", href: "/certificates", at: now - 20 * DAY, read: true },
-    { id: id("n"), userId: "u-daniel", kind: "submission", title: "3 assignments are waiting for review", body: "CRM Mastery · Pipeline review assignment", href: "/learners", at: now - 5 * 3600000, read: false },
+    { id: id("n"), userId: "u-daniel", kind: "submission", title: "3 assignments are waiting for review", body: "CRM Mastery · Pipeline review assignment", href: "/submissions", at: now - 5 * 3600000, read: false },
     { id: id("n"), userId: "u-daniel", kind: "reply", title: "Luis asked a question in Negotiation Essentials", body: "What's a reasonable first concession?", href: "/community", at: now - 70 * 3600000, read: false },
-    { id: id("n"), userId: "u-priya", kind: "expiry", title: "2 certificates need attention", body: "1 expiring in 15 days, 1 already expired.", href: "/certifications", at: now - 2 * 3600000, read: false },
-    { id: id("n"), userId: "u-priya", kind: "insight", title: "Security Awareness completion is at 56%", body: "Deadline is in 9 days.", href: "/analytics", at: now - 26 * 3600000, read: true },
+    { id: id("n"), userId: "u-priya", kind: "expiry", title: "2 certificates need attention", body: "1 expiring in 15 days, 1 already expired.", href: "/certificate-records", at: now - 2 * 3600000, read: false },
+    { id: id("n"), userId: "u-priya", kind: "insight", title: "Security Awareness completion is at 56%", body: "Deadline is in 9 days.", href: "/reports", at: now - 26 * 3600000, read: true },
   ];
 
-  const settings = { maxVideoMB: 200, instructorPublish: true, orgName: "WorkEasy360", orgLogo: null, supportEmail: "support@workeasy360.com", certExpiryDefault: 12, guidesEnabled: true, communityEnabled: true, brandHue: 250 };
+  const settings = { maxVideoMB: 200, instructorPublish: true, orgName: "WorkEasy360", orgLogo: null, plan: { name: "Advanced", status: "ACTIVE", validUntil: "2026-12-31T00:00:00Z" }, supportEmail: "support@workeasy360.com", certExpiryDefault: 12, guidesEnabled: true, communityEnabled: true, brandHue: 250 };
 
   // Historical guide analytics from other users so the admin view isn't empty
   const guideAnalytics = [];

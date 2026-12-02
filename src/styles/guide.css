@@ -10,7 +10,7 @@
 .guide-hole.is-done::after { border-color: var(--c-success); animation: none; }
 .guide-hole-badge {
   position: absolute; left: -12px; top: -12px; min-width: 24px; height: 24px; padding: 0 6px; display: grid; place-items: center; border-radius: 99px;
-  background: var(--c-primary); color: #fff; font-size: 12px; font-weight: 750; box-shadow: var(--sh-2);
+  background: var(--c-primary); color: #fff; font-size: 14px; font-weight: 750; box-shadow: var(--sh-2);
 }
 .guide-hole.is-done .guide-hole-badge { background: var(--c-success); }
 @keyframes guide-pulse { 0% { opacity: 0.85; transform: scale(1); } 100% { opacity: 0; transform: scale(1.07); } }
@@ -40,7 +40,7 @@
 .guide-step-item:not(:disabled):hover { background: var(--c-hover); }
 .guide-step-item.is-current { color: var(--c-text); background: var(--c-primary-soft); }
 .guide-step-item.is-done { color: var(--c-text-2); }
-.gs-dot { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; background: var(--c-subtle); color: var(--c-text-2); flex: none; }
+.gs-dot { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 700; background: var(--c-subtle); color: var(--c-text-2); flex: none; }
 .guide-step-item.is-current .gs-dot { background: var(--c-primary); color: #fff; }
 .guide-step-item.is-done .gs-dot { background: var(--c-success); color: #fff; }
 .guide-foot { display: flex; align-items: center; gap: 6px; padding: 12px 14px; border-top: 1px solid var(--c-border); background: var(--c-surface-2); }

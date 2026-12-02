@@ -50,6 +50,11 @@ public class CourseController {
     @PostMapping("/{id}/publish")
     public PublishResult publish(@AuthenticationPrincipal CurrentUser user, @PathVariable String id) { return service.publish(user, id); }
 
+    public record ReturnRequest(String feedback) {}
+
+    @PostMapping("/{id}/return")
+    public CourseTreeDto returnToInstructor(@AuthenticationPrincipal CurrentUser user, @PathVariable String id, @RequestBody ReturnRequest req) { service.returnToInstructor(user, id, req == null ? null : req.feedback()); return service.tree(id); }
+
     @PostMapping("/{id}/unpublish")
     public CourseTreeDto unpublish(@AuthenticationPrincipal CurrentUser user, @PathVariable String id) { service.unpublish(user, id); return service.tree(id); }
 

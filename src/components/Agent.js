@@ -60,7 +60,15 @@ function setOpen(open) {
   st.open = open;
   render();
   if (open) setTimeout(() => (st.view === "chat" ? input : panel.querySelector("button"))?.focus(), 30);
-  else launcher.focus();
+  else (document.querySelector("[data-ai-assistant]") || launcher).focus();
+  document.querySelectorAll("[data-ai-assistant]").forEach((b) => b.setAttribute("aria-expanded", String(open)));
+}
+
+/** Opens the assistant from the topbar's "AI Assistant" button (and the Home quick action), optionally with a question. */
+export function openAgent(question) {
+  if (!launcher || !getUser() || getUser().role === "platform") return;
+  setOpen(true);
+  if (question) { input.value = question; paintSend(); }
 }
 
 function render() {
@@ -90,7 +98,6 @@ function drawHead() {
       : [h("div", { class: "agent-title" }, NAME), h("div", { class: "agent-sub" }, st.lessonId ? "Knows the lesson you're on" : ROLE_SUB[getUser()?.role] || ROLE_SUB.learner)]),
     !history && iconBtn("message", "View conversation history", () => { st.view = "history"; render(); }, { "data-agent-history": "" }),
     !history && iconBtn("plus", "New conversation", () => newChat(), { "data-agent-new": "" }),
-    iconBtn("expand", "Open the full Learning Coach", () => { setOpen(false); navigate(st.lessonId ? `/coach?lessonId=${encodeURIComponent(st.lessonId)}` : "/coach"); }),
     iconBtn("x", `Close ${NAME}`, () => setOpen(false), { "data-agent-close": "" }),
   );
 }

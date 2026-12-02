@@ -1,8 +1,9 @@
-// Persistent application shell: sidebar + topbar are built once and updated on navigation (the guide panel never remounts).
-import { h, mount, debounce } from "../lib/dom.js";
+// Persistent application shell (LMS & Community): dark-teal sidebar with the role's menu, a topbar with the
+// organization and view switches, search, AI Assistant, notifications, help and the account menu, and — for learners on
+// a phone — four bottom tabs. Built once and updated on navigation (the guide panel never remounts).
+import { h, mount, debounce, timeAgo, fmtDate } from "../lib/dom.js";
 import { icon as ico } from "../lib/icons.js";
-import { navByRole, ROLE_LABEL, activeNavPath } from "./navConfig.js";
-import { Breadcrumb } from "../components/Tabs.js";
+import { navByRole, learnerTabs, ROLE_LABEL, VIEW_LABEL, VIEW_ICON, activeNav, navHref } from "./navConfig.js";
 import { Dropdown } from "../components/Menu.js";
 import { Button } from "../components/Button.js";
 import { Badge } from "../components/Badge.js";
@@ -11,121 +12,175 @@ import { Field, Input } from "../components/Form.js";
 import { api, hasWorkeasy360Session } from "../services/api.js";
 import { ssoConfig } from "../services/sso.js";
 import { EmptyState } from "../components/States.js";
-import { getUser, login, logout, signOut, resetAll, DEMO_USER_BY_ROLE, DEMO_ENABLED } from "../lib/store.js";
-import { unreadCount, notificationsFor, markRead, initials } from "../services/people.js";
-import { ProductLogo, ProductMark } from "../components/Brand.js";
-import { initAgent, updateAgent } from "../components/Agent.js";
+import { getUser, login, logout, resetAll, setView, VIEWS_BY_ROLE, DEMO_USER_BY_ROLE, DEMO_ENABLED } from "../lib/store.js";
+import { unreadCount, notificationsFor, markRead, initials, avatarBg, settings } from "../services/people.js";
+import { BRAND_IMAGES } from "../components/Brand.js";
+import { initAgent, updateAgent, openAgent } from "../components/Agent.js";
 import { search } from "../services/search.js";
-import { navigate } from "../router.js";
-import { canCreateCourse } from "../services/permissions.js";
+import { navigate, currentRoute } from "../router.js";
 import { guidesForRole, contextGuide } from "../guide/guides.js";
 import { guideEngine } from "../guide/GuideEngine.js";
-import { timeAgo } from "../lib/dom.js";
 import { bus } from "../lib/events.js";
+import { orgName, currentPlan } from "../services/org.js";
+import { applyZoom } from "../lib/zoom.js";
 
 const $ = (id) => document.getElementById(id);
 
-// Collapsed (icon-only) sidebar on desktop, remembered per browser — as in WorkEasy360 Booking.
-const NAV_COLLAPSED_KEY = "we360.v3.navCollapsed";
-function setNavCollapsed(on) {
-  document.body.classList.toggle("nav-collapsed", on);
-  try { localStorage.setItem(NAV_COLLAPSED_KEY, on ? "1" : "0"); } catch {}
-  $("sidebar").querySelector(on ? "[data-nav-expand]" : "[data-nav-collapse]")?.focus();
-}
+// Groups the person opened or closed by hand (otherwise a group is open while one of its pages is current).
+const toggled = new Map();
 
 export function renderSidebar(path) {
   const user = getUser();
-  const active = activeNavPath(path, user.role);
-  const nav = h("nav", { class: "nav", "aria-label": "Main" }, navByRole[user.role].flatMap((sec) => [
-    h("div", { class: "nav-label" }, sec.section),
-    ...sec.items.map((it) => {
-      const count = it.count === "notifications" ? unreadCount(user.id) : 0;
-      return h("a", { class: "nav-item", href: "#" + it.path, "aria-current": it.path === active ? "page" : undefined, title: it.label, "data-guide-target": "nav" + (it.path === "/" ? ".home" : it.path.replace(/\//g, ".")) }, [
-        ico(it.icon, 20), h("span", { class: "nav-text" }, it.label), count ? h("span", { class: "nav-count", "aria-label": `${count} unread` }, String(count)) : null,
-      ]);
-    }),
-  ]));
+  const query = currentRoute().query || {};
+  const { top, sub } = activeNav(path, query, user.role);
+  const items = navByRole[user.role] || [];
+
+  const nav = h("nav", { class: "nav", "aria-label": "Main" }, items.map((it) => {
+    const kids = it.children || [];
+    const isTop = top === it;
+    const open = kids.length > 0 && (toggled.has(it.label) ? toggled.get(it.label) : isTop);
+    const link = h("a", {
+      class: ["nav-item", isTop && "is-active"], href: navHref(it), "aria-current": isTop && !sub ? "page" : undefined,
+      "data-guide-target": "nav" + (it.path === "/" ? ".home" : it.path.replace(/\//g, ".")),
+    }, [ico(it.icon, 32), h("span", { class: "nav-text" }, it.label)]);
+    if (!kids.length) return link;
+    const chev = h("button", { class: "nav-caret", type: "button", "aria-expanded": String(open), "aria-label": `${open ? "Collapse" : "Expand"} ${it.label}`,
+      onclick: (e) => { e.preventDefault(); toggled.set(it.label, !open); renderSidebar(path); } }, ico(open ? "chevron-up" : "chevron-down", 26));
+    return h("div", { class: ["nav-group", open && "is-open"] }, [
+      h("div", { class: "nav-row" }, [link, chev]),
+      open && h("div", { class: "nav-sub", role: "group", "aria-label": it.label }, kids.map((k) =>
+        h("a", { class: ["nav-subitem", sub === k && "is-active"], href: navHref(k), "aria-current": sub === k ? "page" : undefined }, [h("span", { class: "nav-dot", "aria-hidden": "true" }), k.label]))),
+    ]);
+  }));
+
   mount($("sidebar"),
-    h("div", { class: "brand" }, [
-      h("a", { class: "brand-link", href: "#/", "aria-label": "WorkEasyLMS home" }, [ProductLogo({ tone: "dark", layout: "stacked", size: "md", decorative: true }), ProductMark(32, "", "brand-compact")]),
-      h("button", { class: "sidebar-toggle", type: "button", "aria-label": "Collapse sidebar", title: "Collapse sidebar", "data-nav-collapse": "", onclick: () => setNavCollapsed(true) }, ico("chevron-left", 16)),
-    ]),
-    canCreateCourse(user) ? h("div", { class: "nav-cta" }, h("a", { class: "btn btn-primary", href: "#/builder/new", title: "Create Course", "data-guide-target": "nav.create-course" }, [ico("plus", 18), h("span", { class: "cta-label" }, "Create Course")])) : null,
+    h("div", { class: "brand" }, h("a", { class: "brand-link", href: "#/", "aria-label": "WorkEasy360 LMS home" }, h("img", { class: "brand-logo", src: BRAND_IMAGES.logoWhite, alt: "WorkEasy360", draggable: "false" }))),
+    user.role !== "platform" && h("div", { class: "side-pill" }, [ico("cap", 46), h("span", {}, "LMS & Community")]),
     nav,
-    h("div", { class: "sidebar-expand" }, h("button", { class: "sidebar-toggle", type: "button", "aria-label": "Expand sidebar", title: "Expand sidebar", "data-nav-expand": "", onclick: () => setNavCollapsed(false) }, ico("chevron-right", 16))),
-    h("div", { class: "sidebar-foot" }, h("div", { class: "sidebar-user" }, [
-      h("span", { class: "brand-avatar", "aria-hidden": "true" }, initials(user.name)),
-      h("div", { class: "grow" }, [h("div", { class: "sidebar-user-name truncate" }, user.name), h("div", { class: "sidebar-user-role" }, ROLE_LABEL[user.role])]),
-    ]))
+    h("div", { class: "side-foot" }, SideCard(user)),
   );
 }
 
+/** Admins see the academy's plan (owned by the platform's billing); everyone else gets Help & Support. */
+function SideCard(user) {
+  if (user.role === "admin") {
+    const plan = currentPlan();
+    if (plan) {
+      return h("div", { class: "plan-card", "data-plan-card": "" }, [
+        h("span", { class: "plan-crown", html: GOLD_CROWN }),
+        h("div", { class: "grow" }, [
+          h("div", { class: "plan-label" }, "Current Plan"),
+          h("div", { class: "plan-name" }, plan.name),
+          h("div", { class: "plan-valid" }, plan.validUntil ? `Valid till ${fmtLong(plan.validUntil)}` : plan.status === "TRIAL" ? "Trial" : ""),
+        ]),
+        h("button", { class: "plan-btn", type: "button", onclick: () => planDialog(plan) }, ["Manage Plan", ico("arrow-right", 24)]),
+      ]);
+    }
+  }
+  if (user.role === "platform") return null;
+  return h("button", { class: "help-card", type: "button", onclick: openHelp, "data-help-card": "" }, [
+    ico("headset", 30),
+    h("span", { class: "grow" }, [h("span", { class: "help-title" }, "Help & Support"), h("span", { class: "help-sub" }, "Need assistance?")]),
+  ]);
+}
+
+// Gold crown on the plan card (as in the design).
+const GOLD_CROWN = `<svg viewBox="0 0 44 32" width="44" height="32" aria-hidden="true"><defs><linearGradient id="gc-g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFE45C"/><stop offset=".55" stop-color="#FFC21A"/><stop offset="1" stop-color="#F29A00"/></linearGradient></defs>
+  <path d="M4 8.5 13.5 16 22 4l8.5 12L40 8.5 36.4 26H7.6Z" fill="url(#gc-g)"/><rect x="7" y="27" width="30" height="4" rx="2" fill="#F5A800"/>
+  <circle cx="4" cy="7.5" r="3" fill="#FFD43B"/><circle cx="22" cy="3.5" r="3" fill="#FFD43B"/><circle cx="40" cy="7.5" r="3" fill="#FFD43B"/>
+  <path d="M10 22h24" stroke="#FFF3B0" stroke-opacity=".7" stroke-width="1.6" stroke-linecap="round"/></svg>`;
+
+const fmtLong = (d) => new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+
+function planDialog(plan) {
+  const row = (k, v) => v != null && v !== "" && h("div", { class: "row-between small", style: "padding:8px 0;border-bottom:1px solid var(--c-border)" }, [h("span", { class: "muted" }, k), h("strong", {}, String(v))]);
+  openModal({
+    title: "Billing & Usage", size: "sm",
+    content: h("div", { class: "stack" }, [
+      h("div", {}, [
+        row("Plan", plan.name), row("Status", (plan.status || "").replace("_", " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase())),
+        row("Valid till", plan.validUntil ? fmtLong(plan.validUntil) : null), row("Seats", plan.maxUsers ?? (plan.name ? "Unlimited" : null)), row("Courses", plan.maxCourses ?? (plan.name ? "Unlimited" : null)),
+      ]),
+      h("p", { class: "small muted" }, "Plan changes, renewals and the Subscription Wallet, AI Credits and Consumption Credits balances are managed in WorkEasy360 Billing & Usage by your organization's billing administrator."),
+    ]),
+    footer: (close) => [Button({ label: "Close", variant: "primary", onClick: close })],
+  });
+}
+
+// ---------------------------------------------------------------- topbar
 export function renderTopbar(pageMeta = {}, path = "/") {
   const user = getUser();
-  const crumbs = pageMeta.crumbs || [{ label: pageMeta.title || "" }];
+  const isLearner = user.role === "learner";
+  const baseRole = user.baseRole || user.role;
+  const views = VIEWS_BY_ROLE[baseRole] || [user.role];
 
-  const searchBox = SearchBox(user);
-  const guides = () => {
-    const ctxG = contextGuide(path, user.role);
-    const list = guidesForRole(user.role).sort((a, b) => (b.id === ctxG?.id) - (a.id === ctxG?.id));
-    return [
-      { group: "Guide me" },
-      ...list.map((g) => {
-        const p = guideEngine.progressFor(g.id);
-        return { label: g.title, icon: "help", desc: `${g.steps.length} steps · ~${g.estimatedMinutes} min`, badge: p?.status === "completed" ? Badge("Done", "success") : p?.status === "in_progress" ? Badge("In progress", "primary") : g.id === ctxG?.id ? Badge("Suggested", "teal") : null, onClick: () => guideEngine.open(g.id, { source: "help-menu" }) };
-      }),
-    ];
-  };
+  const viewSwitch = user.role === "platform" ? null : Dropdown({
+    align: "left",
+    items: () => [
+      { group: "Switch view" },
+      ...views.map((v) => ({ label: VIEW_LABEL[v], icon: VIEW_ICON[v], badge: v === user.role ? ico("check", 16) : null, onClick: () => { if (v !== user.role) { setView(v); navigate("/", { replace: true }); toast(`Switched to ${VIEW_LABEL[v]}`, { type: "info", duration: 1600 }); } } })),
+    ],
+    renderTrigger: ({ onClick }) => h("button", { class: ["view-pill", `view-${user.role}`], type: "button", onclick: onClick, "aria-label": `Current view: ${VIEW_LABEL[user.role]}. Switch view`, "data-view-switch": "" }, [
+      ico(user.role === "admin" ? "crown-solid" : user.role === "learner" ? "book-solid" : VIEW_ICON[user.role], 30), h("span", { class: "view-pill-label" }, VIEW_LABEL[user.role]), ico("chevron-down", 24),
+    ]),
+  });
 
-  const bell = h("button", { class: "btn btn-ghost btn-icon", type: "button", "aria-label": `Notifications${unreadCount(user.id) ? `, ${unreadCount(user.id)} unread` : ""}`, style: "position:relative", onclick: () => openNotifications() }, [ico("bell", 20), unreadCount(user.id) ? h("span", { class: "notif-dot" }) : null]);
+  const orgSwitch = isLearner || user.role === "platform" ? null : Dropdown({
+    align: "left",
+    items: () => [{ group: "Organization" }, { label: orgName(), icon: "building", badge: ico("check", 16), onClick: () => {} }, "sep", { label: "Your account belongs to one organization.", disabled: true }],
+    renderTrigger: ({ onClick }) => h("button", { class: "org-pill", type: "button", onclick: onClick, "aria-label": `Organization: ${orgName()}`, "data-org-switch": "" }, [
+      ico("office", 32), h("span", { class: "org-pill-label truncate" }, orgName()), ico("chevron-down", 24),
+    ]),
+  });
 
-  // "View as" and "Reset demo data" are DEMO tooling: they switch the local demo session between the seeded demo
-  // people. They exist only in demo mode AND only for the demo accounts themselves — a real account (self-registered
-  // or admin-created) must never be offered another role's workspace, even though the backend refuses every
-  // privileged call anyway (the role lives in the signed JWT, not in this menu).
+  const bellCount = unreadCount(user.id);
+  const bell = h("button", { class: "top-icon", type: "button", "aria-label": `Notifications${bellCount ? `, ${bellCount} unread` : ""}`, onclick: () => openNotifications() }, [ico("bell", 36), bellCount ? h("span", { class: "notif-dot" }) : null]);
+  const ai = user.role === "platform" ? null : h("button", { class: "ai-pill", type: "button", "aria-expanded": "false", "aria-controls": "agent-panel", "data-ai-assistant": "", onclick: () => openAgent() }, [ico("sparkle-solid", 30), h("span", { class: "ai-pill-label" }, "AI Assistant")]);
+  const help = isLearner ? null : h("button", { class: "top-icon", type: "button", "aria-label": "Help & Support", onclick: openHelp, "data-help": "" }, ico("help", 36));
+
   const isDemoUser = DEMO_ENABLED && Object.values(DEMO_USER_BY_ROLE).includes(user.id);
   const userMenu = Dropdown({
     align: "right", items: () => [
       ...(isDemoUser ? [
-        { group: "View as" },
-        ...Object.keys(ROLE_LABEL).map((r) => ({ label: ROLE_LABEL[r], icon: r === user.role ? "check" : "user", onClick: () => { if (r !== user.role) { login(DEMO_USER_BY_ROLE[r]); navigate("/", { replace: true }); } } })),
+        { group: "Demo account" },
+        ...["learner", "instructor", "admin"].map((r) => ({ label: `Sign in as demo ${ROLE_LABEL[r].toLowerCase()}`, icon: baseRole === r ? "check" : "user", onClick: () => { if (r !== baseRole) { login(DEMO_USER_BY_ROLE[r]); navigate("/", { replace: true }); } } })),
         "sep",
         { label: "Reset demo data", icon: "refresh", onClick: async () => { if (await confirmDialog({ title: "Reset demo data?", message: "This restores all courses, progress, posts and guides to their original state.", confirmLabel: "Reset", danger: true })) { resetAll(); logout(); location.hash = "#/login"; location.reload(); } } },
       ] : hasWorkeasy360Session() ? [
         // A WorkEasy360 sign-in has no WorkEasyLMS password: it is managed in WorkEasy360.
       ] : [
-        // Real accounts manage their own password here; demo accounts share a published one, so they don't.
         { label: "Change password", icon: "shield", onClick: () => changePasswordDialog() },
         "sep",
       ]),
-      // "Sign out" ends the WorkEasyLMS session only; the second item also signs out of WorkEasy360 (its own page).
-      { label: "Sign out", icon: "logout", onClick: async () => { guideEngine.close(); await signOut(); navigate("/login"); } },
-      ...(hasWorkeasy360Session() && ssoConfig()?.workeasy360SignOut ? [
-        { label: "Sign out of WorkEasyLMS and WorkEasy360", icon: "logout", onClick: async () => { guideEngine.close(); if (!(await signOut({ workeasy360: true }))) navigate("/login"); } },
-      ] : []),
+      { label: "Help & Support", icon: "headset", onClick: openHelp },
+      { label: "Sign out", icon: "logout", onClick: () => { guideEngine.close(); logout(); navigate("/login"); } },
     ],
     renderTrigger: ({ onClick }) => h("button", { class: "user-btn", type: "button", onclick: onClick, "aria-label": `Account menu for ${user.name}` }, [
-      h("span", { class: "brand-avatar", "aria-hidden": "true" }, initials(user.name)),
-      h("span", { class: "user-name" }, [h("span", { class: "small strong" }, user.name.split(" ")[0]), h("span", { class: "user-role" }, ROLE_LABEL[user.role])]),
-      ico("chevron-down", 14),
+      h("span", { class: "user-avatar", style: avatarBg(user), "aria-hidden": "true" }, initials(user.name)),
+      h("span", { class: "user-name" }, [h("span", { class: "user-full" }, user.name), h("span", { class: "user-role" }, ROLE_LABEL[baseRole])]),
+      ico("chevron-down", 24),
     ]),
   });
 
+  $("topbar").classList.toggle("is-learner", isLearner); // the learner bar has its own layout (search field, no help or divider)
   mount($("topbar"),
-    h("button", { class: "btn btn-ghost btn-icon menu-toggle", type: "button", "aria-label": "Open navigation", onclick: () => document.body.classList.add("nav-open") }, ico("menu", 20)),
-    h("div", { class: "grow", style: "min-width:0" }, Breadcrumb(crumbs)),
-    searchBox,
-    Dropdown({ label: "Guide me", icon: "help", variant: "soft", items: guides, align: "right", attrs: { "data-guide-target": "help.guide-me" } }),
-    bell, userMenu
+    h("button", { class: "top-icon menu-toggle", type: "button", "aria-label": "Open navigation", onclick: () => document.body.classList.add("nav-open") }, ico("menu", 24)),
+    orgSwitch, viewSwitch,
+    isLearner ? SearchBox(user, { inline: true }) : h("span", { class: "grow" }),
+    isLearner && h("span", { class: "top-gap" }),
+    !isLearner && SearchBox(user, { inline: false }),
+    ai, bell, help,
+    !isLearner && h("span", { class: "top-divider", "aria-hidden": "true" }),
+    userMenu,
   );
 }
 
-function SearchBox(user) {
-  const input = h("input", { class: "input", type: "search", placeholder: "Search courses, people, skills…", "aria-label": "Search", role: "combobox", "aria-expanded": "false", "aria-controls": "search-results", autocomplete: "off" });
-  const wrap = h("div", { class: "topbar-search" }, [ico("search", 18), input, h("span", { class: "kbd" }, "/")]);
+function SearchBox(user, { inline }) {
+  const input = h("input", { class: "input", type: "search", placeholder: "Search courses, lessons, or topics...", "aria-label": "Search", role: "combobox", "aria-expanded": "false", "aria-controls": "search-results", autocomplete: "off" });
+  const wrap = h("div", { class: ["topbar-search", inline ? "is-inline" : "is-pop"] }, [ico("search", 22), input]);
   let panel = null, hits = [], idx = -1;
   const close = () => { panel?.remove(); panel = null; input.setAttribute("aria-expanded", "false"); idx = -1; };
-  const go = (hit) => { close(); input.value = ""; navigate(hit.href); };
+  const go = (hit) => { close(); input.value = ""; collapse(); navigate(hit.href); };
   const paint = () => hits.forEach((el, i) => el.setAttribute("aria-selected", String(i === idx)));
   const run = debounce(() => {
     const groups = search(input.value, user);
@@ -144,14 +199,69 @@ function SearchBox(user) {
   }, 120);
   input.addEventListener("input", run);
   input.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") { close(); input.blur(); }
+    if (e.key === "Escape") { close(); input.blur(); collapse(); }
     else if (e.key === "ArrowDown" && hits.length) { e.preventDefault(); idx = (idx + 1) % hits.length; paint(); hits[idx].scrollIntoView({ block: "nearest" }); }
     else if (e.key === "ArrowUp" && hits.length) { e.preventDefault(); idx = (idx - 1 + hits.length) % hits.length; paint(); }
-    else if (e.key === "Enter" && (hits[idx] || hits[0])) { e.preventDefault(); go((hits[idx] || hits[0])._hit); } // Enter with no highlight opens the first result
+    else if (e.key === "Enter" && (hits[idx] || hits[0])) { e.preventDefault(); go((hits[idx] || hits[0])._hit); }
   });
-  document.addEventListener("mousedown", (e) => { if (!wrap.contains(e.target)) close(); });
-  document.addEventListener("keydown", (e) => { if (e.key === "/" && !/input|textarea|select/i.test(document.activeElement?.tagName) && !document.activeElement?.isContentEditable) { e.preventDefault(); input.focus(); } });
+  // Admin/instructor topbar: a search icon that opens the field.
+  const collapse = () => { if (!inline) wrap.classList.remove("is-open"); };
+  if (!inline) {
+    const btn = h("button", { class: "top-icon search-toggle", type: "button", "aria-label": "Search", onclick: () => { wrap.classList.add("is-open"); input.focus(); } }, ico("search", 36));
+    wrap.prepend(btn);
+  }
+  document.addEventListener("mousedown", (e) => { if (!wrap.contains(e.target)) { close(); if (!input.value) collapse(); } });
+  document.addEventListener("keydown", (e) => { if (e.key === "/" && !/input|textarea|select/i.test(document.activeElement?.tagName) && !document.activeElement?.isContentEditable && wrap.isConnected) { e.preventDefault(); wrap.classList.add("is-open"); input.focus(); } });
   return wrap;
+}
+
+// ---------------------------------------------------------------- learner bottom tabs (mobile)
+function renderTabbar(path) {
+  const user = getUser();
+  let bar = $("tabbar");
+  if (user.role !== "learner") { bar?.remove(); document.body.classList.remove("has-tabbar"); return; }
+  if (!bar) { bar = h("nav", { class: "tabbar", id: "tabbar", "aria-label": "Learner" }); document.querySelector(".app-main").appendChild(bar); }
+  document.body.classList.add("has-tabbar");
+  const { top } = activeNav(path, currentRoute().query || {}, "learner");
+  const current = path.startsWith("/catalog") || path.startsWith("/explore") || path.startsWith("/learn") ? "/my-learning" : top?.path;
+  mount(bar, ...learnerTabs.map((t) => h("a", { class: ["tab-item", current === t.path && "is-active"], href: "#" + t.path, "aria-current": current === t.path ? "page" : undefined }, [ico(t.icon, 22), h("span", {}, t.label)])));
+}
+
+// ---------------------------------------------------------------- help & support (spec §11.1)
+export function openHelp() {
+  const user = getUser();
+  const path = currentRoute().path;
+  const ctxG = contextGuide(path, user.role);
+  const list = guidesForRole(user.role).sort((a, b) => (b.id === ctxG?.id) - (a.id === ctxG?.id));
+  const support = settings()?.supportEmail;
+  const subject = encodeURIComponent(`WorkEasy360 LMS support · ${orgName()}`);
+  const bodyText = encodeURIComponent(`Product: WorkEasy360 LMS & Community\nOrganization: ${orgName()}\nView: ${VIEW_LABEL[user.role]}\nScreen: ${path}\n\nDescribe the problem:\n`);
+  openDrawer({
+    title: "Help & Support",
+    content: () => h("div", { class: "stack", "data-help-panel": "" }, [
+      h("section", { class: "stack-sm" }, [
+        h("h3", {}, "Guides"),
+        list.length ? h("div", { class: "stack-sm" }, list.map((g) => {
+          const p = guideEngine.progressFor(g.id);
+          return h("button", { class: "help-row", type: "button", onclick: (e) => { e.currentTarget.closest(".scrim")?.remove(); guideEngine.open(g.id, { source: "help-menu" }); } }, [
+            h("span", { class: "icon-tile", style: "width:36px;height:36px" }, ico("help", 18)),
+            h("span", { class: "grow" }, [h("span", { class: "strong small", style: "display:block" }, g.title), h("span", { class: "xs muted" }, `${g.steps.length} steps · ~${g.estimatedMinutes} min`)]),
+            p?.status === "completed" ? Badge("Done", "success") : g.id === ctxG?.id ? Badge("Suggested", "primary") : null,
+          ]);
+        })) : h("p", { class: "small muted" }, "No guides for this view yet."),
+      ]),
+      h("section", { class: "stack-sm" }, [
+        h("h3", {}, "Question about a course or lesson?"),
+        h("p", { class: "small muted" }, "Course, content and assessment questions go to your instructor or academy team in Community, so the answer stays with the lesson."),
+        Button({ label: "Ask in Community", icon: "chats", href: "/community", onClick: (e) => e.currentTarget.closest(".scrim")?.remove() }),
+      ]),
+      h("section", { class: "stack-sm" }, [
+        h("h3", {}, "Software, account or subscription issue?"),
+        h("p", { class: "small muted" }, "Contact WorkEasy360 platform support. The message includes the product, organization and screen; it never attaches learner records unless you add them yourself."),
+        support ? Button({ label: `Email ${support}`, icon: "mail", href: null, attrs: { "data-help-support": "" }, onClick: () => { location.href = `mailto:${support}?subject=${subject}&body=${bodyText}`; } }) : h("p", { class: "small muted" }, "Your administrator hasn't set a support address yet (Settings → Academy profile)."),
+      ]),
+    ]),
+  });
 }
 
 function changePasswordDialog() {
@@ -192,20 +302,20 @@ function openNotifications() {
 }
 
 let chromePath = "/", chromeMeta = {};
-export function refreshChrome() { renderSidebar(chromePath); renderTopbar(chromeMeta, chromePath); }
+export function refreshChrome() { renderSidebar(chromePath); renderTopbar(chromeMeta, chromePath); renderTabbar(chromePath); }
 
 export function setPage(page, path) {
   chromePath = path; chromeMeta = page;
   renderSidebar(path);
   renderTopbar(page, path);
-  document.title = `${page.title ? page.title + " · " : ""}WorkEasy360`;
+  renderTabbar(path);
+  document.title = `${page.title ? page.title + " · " : ""}WorkEasy360 LMS`;
   const main = $("main");
   main.classList.toggle("bleed", !!page.bleed);
-  mount(main, h("div", { class: "page-inner" }, page.el));
+  mount(main, h("div", { class: ["page-inner", page.wide && "is-wide", page.innerClass] }, page.el));
   main.scrollTop = 0;
   document.body.classList.remove("nav-open");
-  // Navigating away closes any open modal or drawer: a dialog from the previous page must never sit on top of the
-  // next one (a certificate modal was surviving onto Community, covering the composer).
+  // Navigating away closes any open modal or drawer: a dialog from the previous page must never sit on top of the next one.
   $("overlay-root")?.querySelectorAll(".scrim").forEach((s) => s.remove());
   updateAgent(path);
   const target = main.querySelector("#page-title, h1") || main;
@@ -217,6 +327,12 @@ export function initShell() {
   $("sidebar-scrim").addEventListener("click", () => document.body.classList.remove("nav-open"));
   document.addEventListener("keydown", (e) => e.key === "Escape" && document.body.classList.remove("nav-open"));
   bus.on("data:notifications", () => getUser() && refreshChrome());
-  try { document.body.classList.toggle("nav-collapsed", localStorage.getItem(NAV_COLLAPSED_KEY) === "1"); } catch {}
+  bus.on("data:plan", () => getUser() && renderSidebar(chromePath));
+  bus.on("data:settings", () => getUser() && $("frame") && !$("frame").hidden && refreshChrome());
   initAgent($("app"));
+  // Desktop fit: scale the app frame to the 1672 × 941 design (see lib/zoom.js), now and whenever the window changes.
+  applyZoom($("frame"));
+  addEventListener("resize", () => applyZoom($("frame")));
 }
+
+

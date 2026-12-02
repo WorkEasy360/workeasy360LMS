@@ -4,10 +4,11 @@ import { icon as ico } from "../lib/icons.js";
 import { Button } from "./Button.js";
 import { Avatar, Badge } from "./Badge.js";
 import { Field, Input, Textarea, Select } from "./Form.js";
-import { toast } from "./Overlay.js";
+import { toast, openModal } from "./Overlay.js";
+import { Dropdown } from "./Menu.js";
 import { userById } from "../services/people.js";
 import { getCourse, courseTitle, findLesson } from "../services/courses.js";
-import { createPost, addComment, toggleReaction, toggleCommentLike, togglePin, REACTIONS, hasExpertAnswer, groups, groupById } from "../services/community.js";
+import { createPost, addComment, toggleReaction, toggleCommentLike, togglePin, toggleAnswered, toggleClosed, reportPost, REACTIONS, hasExpertAnswer, groups, groupById } from "../services/community.js";
 
 export function Composer({ user, courseId = null, lessonId = null, groupId = null, onPosted, compact = false, defaultKind = "discussion" }) {
   const kind = Select({ options: [{ value: "discussion", label: "Discussion" }, { value: "question", label: "Question for an expert" }, { value: "post", label: "Share a win" }], value: defaultKind, attrs: { "aria-label": "Post type", style: "width:auto;min-width:200px" } });
@@ -82,11 +83,16 @@ export function PostCard({ post, user, open = false, onChange, canPin = false })
         h("div", { class: "grow" }, [
           h("div", { class: "row-sm wrap" }, [h("strong", {}, author?.name), author?.role !== "learner" && Badge("Expert", "teal"), h("span", { class: "small muted" }, `${author?.title || ""} · ${timeAgo(post.at)}`)]),
           h("div", { class: "row-sm wrap", style: "margin-top:2px" }, [
-            post.pinned && Badge("Pinned", "warning", "pin"), post.kind === "question" && Badge("Question", "info"), post.kind === "question" && hasExpertAnswer(post) && Badge("Expert answered", "success", "check"),
+            post.pinned && Badge("Pinned", "warning", "pin"), post.kind === "question" && Badge("Question", "info"), post.kind === "question" && (post.answered ? Badge("Answered", "success", "check") : hasExpertAnswer(post) ? Badge("Expert answered", "success", "check") : Badge("Unanswered", "warning")), post.closed && Badge("Closed", "", "lock"),
             group && Badge(group.name, ""), course && Badge(lesson ? `${courseTitle(course)} › ${lesson.title}` : courseTitle(course), "primary", "book"),
           ]),
         ]),
         canPin && Button({ icon: "pin", variant: "ghost", size: "sm", title: post.pinned ? "Unpin discussion" : "Pin discussion", onClick: () => { togglePin(post.id); bump(); } }),
+        Dropdown({ icon: "more", variant: "ghost", size: "sm", title: "More actions", align: "right", items: () => [
+          post.kind === "question" && (canPin || post.authorId === user.id) ? { label: post.answered ? "Mark as unanswered" : "Mark as answered", icon: "check-circle", onClick: () => { toggleAnswered(post.id); bump(); } } : null,
+          canPin ? { label: post.closed ? "Reopen thread" : "Close thread", icon: "lock", onClick: () => { toggleClosed(post.id); bump(); } } : null,
+          post.authorId !== user.id ? { label: "Report", icon: "flag", onClick: () => reportDialog(post) } : null,
+        ].filter(Boolean) }),
       ]),
       h("h3", { id: "post-" + post.id }, post.title),
       post.body && h("p", { class: "post-body" }, post.body),
@@ -101,10 +107,23 @@ export function PostCard({ post, user, open = false, onChange, canPin = false })
       expanded && h("div", { class: "stack", style: "margin-top:4px" }, [
         ...top.map((c) => h("div", { class: "stack-sm" }, [comment(c, false), post.comments.some((r) => r.parentId === c.id) && h("div", { class: "replies" }, post.comments.filter((r) => r.parentId === c.id).map((r) => comment(r, true)))])),
         !top.length && h("div", { class: "small muted" }, "No replies yet — be the first."),
-        composerRow("Write a reply…", null),
+        post.closed ? h("div", { class: "small muted row-sm" }, [ico("lock", 14), "This thread is closed to new replies."]) : composerRow("Write a reply…", null),
       ])
     );
   }
   draw();
   return card;
+}
+
+function reportDialog(post) {
+  const reason = Textarea({ rows: 3, placeholder: "What's wrong with this post? (optional)", "aria-label": "Reason for the report" });
+  openModal({
+    title: "Report this post", size: "sm",
+    content: h("div", { class: "stack" }, [h("p", { class: "small muted" }, "Your academy's moderators review reported posts. The author isn't told who reported it."), reason]),
+    footer: (close) => [Button({ label: "Cancel", onClick: close }), Button({ label: "Send report", variant: "primary", onClick: async (e) => {
+      e.currentTarget.disabled = true;
+      try { await reportPost(post.id, reason.value.trim()); close(); toast("Thanks — the moderators will review it."); }
+      catch (err) { toast(err.message || "Couldn't send the report.", { type: "error" }); e.currentTarget.disabled = false; }
+    } })],
+  });
 }
